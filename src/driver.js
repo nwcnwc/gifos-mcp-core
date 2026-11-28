@@ -330,6 +330,9 @@ export class MeetingBotDriver {
       page.on('console', (m) => log('[desk console] ' + m.text().slice(0, 300)));
       page.on('framenavigated', (f) => { if (f === page.mainFrame()) log('[desk] ' + f.url()); });
     }
+    // 0.9.28.75 made the Glass Home the default: a fresh profile shows no classic desktop icons, which this driver waits on and clicks.
+    // Say classic through the same view preference a person uses (a value already stored wins).
+    await ctx.addInitScript(() => { try { if (localStorage.getItem('gifos_home_view') === null) localStorage.setItem('gifos_home_view', 'classic'); } catch (e) { /* no storage in a sandboxed frame */ } });
     await page.goto(this.cfg.gifosUrl + '/index.html', { waitUntil: 'domcontentloaded', timeout: this.cfg.timeoutMs });
     await page.waitForFunction(() => window.GifOS && GifOS.store && GifOS.store.allFiles, null, { timeout: this.cfg.timeoutMs });
     await page.waitForSelector('.icon', { timeout: this.cfg.timeoutMs });
