@@ -252,7 +252,7 @@ function el(id, extra = {}) { return { id, style: { display: '' }, value: '', di
 function frame({ capOn = false, mine = false, pw = '' } = {}) {
   const s = { pw, used: null, votes: [] };
   const ids = { capnote: el('capnote', { style: { display: capOn ? '' : 'none' } }), capbtn: el('capbtn', { style: { display: capOn ? 'none' : '' } }),
-    pwbtn: el('pwbtn', { disabled: capOn && !mine }), 'pw-new': el('pw-new'), 'pw-save': el('pw-save'), blurall: el('blurall', { style: { display: 'none' } }), 'pw-modal': el('pw-modal', { style: { display: 'none' } }) };
+    pwbtn: el('pwbtn', { disabled: capOn && !mine }), 'pw-new': el('pw-new'), 'pw-save': el('pw-save'), blurall: el('blurall', { style: { display: 'none' } }), muteall: el('muteall', { style: { display: capOn ? '' : 'none' } }), 'pw-modal': el('pw-modal', { style: { display: 'none' } }) };
   ids['pw-save'].onclick = () => { s.pw = ids['pw-new'].value; };
   const w = {
     document: { getElementById: (id) => ids[id] || null }, localStorage: { setItem() {} }, atob: (b) => Buffer.from(b, 'base64').toString('binary'),
@@ -269,7 +269,7 @@ async function run(fr, op, args) {
 }
 
 test('page ops: the guard ops are listed', () => {
-  for (const op of ['guard.state', 'guard.credentials', 'guard.capture', 'guard.password', 'guard.blur_all']) assert.ok(ROOM_OPS.includes(op), op);
+  for (const op of ['guard.state', 'guard.credentials', 'guard.capture', 'guard.password', 'guard.blur_all', 'guard.mute_guests']) assert.ok(ROOM_OPS.includes(op), op);
 });
 
 test('page ops: state reads capture, password, people; credentials, capture and password act through the page', async () => {
@@ -286,6 +286,16 @@ test('page ops: state reads capture, password, people; credentials, capture and 
   assert.equal(r.ok, true); assert.equal(fr.s.used, 12);
   r = await run(fr, 'guard.blur_all', { on: true });
   assert.equal(r.ok, false, 'not offered to an open-room admin');
+  // Mute guests: read in the state, pressed to the wanted side only.
+  assert.deepEqual((await run(fr, 'guard.state', { want: '' })).v.mute_guests, { offered: true, on: false });
+  let clicks = 0; fr.ids.muteall.click = () => { clicks++; const c = fr.ids.muteall.classList.s; if (c.has('on')) c.delete('on'); else c.add('on'); };
+  r = await run(fr, 'guard.mute_guests', { on: true });
+  assert.deepEqual([r.ok, r.v, clicks], [true, { on: true }, 1]);
+  r = await run(fr, 'guard.mute_guests', { on: true });
+  assert.deepEqual([r.ok, clicks], [true, 1], 'already on: no second press');
+  assert.equal((await run(fr, 'guard.state', { want: '' })).v.mute_guests.on, true);
+  r = await run(fr, 'guard.mute_guests', { on: false });
+  assert.deepEqual([r.ok, r.v, clicks], [true, { on: false }, 2]);
   // A pass ticket (the staff pass) reads as held, via the pass.
   const pf = frame({ capOn: true, mine: true });
   const ms = pf.doc.querySelectorAll()[0].contentWindow.GifOS.meetSubs;

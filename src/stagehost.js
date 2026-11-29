@@ -7,7 +7,9 @@
 // The Stage has several spots (the page's stage cap). A bot takes a free spot
 // when no bot is up there, and never moves a human off.
 
-export const STAGE_GREETING = "Hi {names}, welcome to GifOS! I'm {bot}, a bot. To ask me anything, ask in chat, or raise your hand to talk. Tip: to hear only the Stage, turn down My row and The stadium in Settings > Sound mix.";
+// Right for a meeting seat and an embed viewer alike (an embed hears only the Stage and chats). Guests are muted for everyone
+// until promoted (policy.mute_guests), so no Sound mix tip is needed.
+export const STAGE_GREETING = "Hi {names}, welcome to GifOS! I'm {bot}, a bot. Ask me anything in chat, or raise your hand to come on Stage and talk.";
 
 // Said by the person on the Stage when they are finished. Matched as phrases, not as pieces of longer words.
 export const STAGE_DONE_WORDS = ['thanks', 'thank you', 'bye', 'goodbye', "that's all", 'thats all'];

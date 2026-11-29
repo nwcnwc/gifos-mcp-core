@@ -39,6 +39,32 @@ test('policy: stage defaults, and stage off keeps the old greeting', () => {
   assert.equal(pol({ name: 'Mia' }).name, 'Mia');
 });
 
+test('policy: Stage-only audio (mute_guests) is on with the Stage, off without, and can be set', () => {
+  assert.equal(pol().mute_guests, false);
+  assert.equal(pol({ stage: true }).mute_guests, true);
+  assert.equal(pol({ stage: true, mute_guests: false }).mute_guests, false);
+  assert.equal(pol({ mute_guests: true }).mute_guests, true);
+});
+
+test('Stage-only audio: the lead presses Mute guests when offered and off, once on it does nothing, a non-host notes a gap once', () => {
+  const p = pol({ stage: true });
+  const mk = (mg) => held([], { stage: { me_on: true }, mute_guests: mg });
+  let m = Object.assign(newMemory(), { credLoaded: true });
+  let r = plan(mk({ offered: true, on: false }), p, m, 1000);
+  const press = r.actions.filter((a) => a.op === 'guard.mute_guests');
+  assert.equal(press.length, 1); assert.deepEqual(press[0].args, { on: true });
+  r = plan(mk({ offered: true, on: true }), p, m, 5000);
+  assert.equal(r.actions.some((a) => a.op === 'guard.mute_guests'), false);
+  m = Object.assign(newMemory(), { credLoaded: true });
+  r = plan(mk({ offered: false, on: false }), p, m, 1000);
+  assert.equal(r.events.filter((e) => e.type === 'guard.gap' && e.data.what === 'mute_guests').length, 1);
+  r = plan(mk({ offered: false, on: false }), p, m, 5000);
+  assert.equal(r.events.some((e) => e.type === 'guard.gap'), false);
+  const off = Object.assign(newMemory(), { credLoaded: true });
+  r = plan(mk({ offered: true, on: false }), pol({ stage: true, mute_guests: false }), off, 1000);
+  assert.equal(r.actions.some((a) => a.op === 'guard.mute_guests'), false);
+});
+
 test('takes an empty stage after stage_takeover_s, and not before', () => {
   const p = pol({ stage: true }), m = newMemory();
   let d = planStage(view(), m, 1000, p);
@@ -127,14 +153,11 @@ test('stage.get: a human beside us is not a bot; an admin sibling is, even with 
   assert.equal(mine.on_stage[0].bot, true);
 });
 
-test('the greeting is only from the staged bot, by first name, and names the sound mix', () => {
+test('the greeting is only from the staged bot, by first name, and fits a meeting seat and an embed viewer', () => {
   const line = greetingText(STAGE_GREETING, ['Sam Smith', 'Ana Lopez'].map(firstName), 'Mia');
-  assert.equal(line.startsWith('Hi Sam and Ana, welcome to GifOS!'), true, line);
-  assert.match(line, /I'm Mia, a bot/);
-  assert.match(line, /My row/);
-  assert.match(line, /The stadium/);
-  assert.match(line, /Sound mix/);
-  assert.equal(line.includes('Row volume'), false);
+  assert.equal(line, "Hi Sam and Ana, welcome to GifOS! I'm Mia, a bot. Ask me anything in chat, or raise your hand to come on Stage and talk.");
+  // An embed viewer hears only the Stage: no Sound mix tip (guests are muted for everyone until promoted).
+  assert.equal(/Sound mix|My row|stadium/i.test(line), false);
   assert.equal(firstName('Sam Smith'), 'Sam');
   const p = pol({ stage: true });
   const m = Object.assign(newMemory(), { credLoaded: true });

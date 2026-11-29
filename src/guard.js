@@ -9,6 +9,8 @@
 //   password    null (default): the room has no password; the bot clears any that appears.
 //               '<value>': the bot sets it and puts it back if it changes.
 //   blur_all    press "Blur guests" when the page offers it to the bot.
+//   mute_guests press "Mute guests" (default: on when stage is on). Guests are silent for everyone unless promoted: the page's
+//               Stage grant lifts the promoted guest's mute and a demotion puts it back (Stage-only audio).
 //   greet       true (default text), a text with {names}, or false. The default says "Clear video is disabled." only with blur_all.
 //   Removing someone is setting a password (everyone inside keeps it, the removed person does not get it). GifOS keeps
 //   no ban list, by design: a person can change browsers. So a room held with no password removes nobody; to remove
@@ -104,6 +106,7 @@ export function normalizePolicy(p, base) {
     join_password: p.join_password ? String(p.join_password) : (typeof p.password === 'string' ? p.password : ''),
     password: typeof p.password === 'string' && p.password !== '' ? p.password : null,
     blur_all: p.blur_all !== false,
+    mute_guests: p.mute_guests === undefined ? stage.stage : p.mute_guests === true,
     greet: p.greet === false ? false : (greetCustom ? p.greet : (stage.stage ? STAGE_GREETING : defaultGreeting(p.blur_all !== false))),
     rank,
     handler: rel(p.handler),
@@ -287,6 +290,12 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
     if (state.blur_all.offered && !state.blur_all.on) act('guard.blur_all', { on: true }, 'the policy blurs every guest');
     else if (!state.blur_all.offered && !mem.blurGap) { mem.blurGap = true; out.events.push({ type: 'guard.gap', data: { what: 'blur_all', note: 'This GifOS page offers Blur guests only to the host of a private meeting; with no password the room shows no clear video anyway.' } }); }
   }
+  // Stage-only audio: guests are muted for everyone, the Stage grant lifts it for the promoted. Any admin seat may hold it
+  // (the order is idempotent), the lead's tick is enough.
+  if (policy.mute_guests && state.mute_guests) {
+    if (state.mute_guests.offered && !state.mute_guests.on) act('guard.mute_guests', { on: true }, 'the policy mutes every guest but the Stage');
+    else if (!state.mute_guests.offered && !mem.muteGap) { mem.muteGap = true; out.events.push({ type: 'guard.gap', data: { what: 'mute_guests', note: 'This seat is not a host here, so it cannot mute guests.' } }); }
+  }
   const people = state.people || [];
   // Stage off: the lead greets, and a co-admin does not (it does not greet them later either).
   // Stage on: the lead greets, and only while it is on the Stage (one greeter, so two bots never both welcome a person).
@@ -426,7 +435,7 @@ export class RoomGuard {
         this.siteMove = null;
       }
       this.last = { at: new Date().toISOString(), role: p.role, participants: st && st.participants, capture: st && st.capture, password_set: st && st.password_set,
-        password_ok: st && st.password_ok, subscription: st && st.subscription, blur_all: st && st.blur_all, clear: (st && st.clear) || null,
+        password_ok: st && st.password_ok, subscription: st && st.subscription, blur_all: st && st.blur_all, mute_guests: (st && st.mute_guests) || null, clear: (st && st.clear) || null,
         // For a sibling's updater (gifos-meet-mcp scripts/self-update.sh): restart only while a sibling holds the room.
         seated: !!(st && st.seated), sibling_seen_at: this.mem.siblingSeenAt ? new Date(this.mem.siblingSeenAt).toISOString() : null };
       for (const e of p.events) this.note(e.type, e.data);

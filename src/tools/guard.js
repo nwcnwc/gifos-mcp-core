@@ -21,6 +21,7 @@ export function registerGuardTools(server, ctx) {
       host_password: z.string().min(1).max(200).optional().describe('mode admin: the host password (omit for a room this server made). Used in the bot\'s browser only. Keep it in a secrets vault or other safe storage, never in chat, notes or logs, and read it from there into this argument.'),
       password: z.string().max(200).optional().describe('The room password to keep. Omit to keep the room with none. Keep it in a secrets vault or other safe storage, never in chat, notes or logs, and read it from there into this argument.'),
       blur_all: z.boolean().optional().describe('Press Blur guests when offered (default true).'),
+      mute_guests: z.boolean().optional().describe('Press Mute guests when offered: guests are silent for everyone unless promoted to the Stage (default: on when the Stage is held).'),
       greet: z.union([z.boolean(), z.string().max(400)]).optional().describe('true (default text), false (no welcome), or your own welcome text; it must contain {names}, which becomes the newcomers\' names.'),
       rank: z.number().int().min(0).max(9).optional().describe('Sibling order: 0 leads.'),
       handler: z.string().max(1024).optional().describe('Path of a module exporting onMessage(message, room).'),

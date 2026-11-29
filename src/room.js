@@ -14,7 +14,7 @@ export const ROOM_OPS = [
   'app.list', 'app.run', 'app.stop', 'app.state',
   'stage.get', 'stage.set', 'stage.grant',
   'host.signin', 'host.state',
-  'guard.state', 'guard.credentials', 'guard.capture', 'guard.password', 'guard.blur_all', 'guard.noblur',
+  'guard.state', 'guard.credentials', 'guard.capture', 'guard.password', 'guard.blur_all', 'guard.mute_guests', 'guard.noblur',
 ];
 
 export const OLD_SITE = 'This GifOS site does not have that yet (it needs GifOS 0.9.26 or newer).';
@@ -206,6 +206,7 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
           rights,
           subs_on: !!(M && has(M.enabled) && M.enabled()),
           blur_all: ba ? { offered: vis(ba), on: ba.classList.contains('on') } : null,
+          mute_guests: (() => { const ma = doc.getElementById('muteall'); return ma ? { offered: vis(ma), on: ma.classList.contains('on') } : null; })(),
           // The room's clear right as this seat reads it (GifOS 0.9.28.34+), for guard.noblur: mode '' (none), 'stage' or
           // 'all'; level is what this seat sends (blurLevelFor('me'): 0 is clear); order: a host's blur order is on this
           // seat. null: an older page.
@@ -287,6 +288,13 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
         if (wasOff && on) { cam.click(); await until(() => g.camOff(), lim); }
         return { ok: true, v: { picked: g.myBlur() === 0, camera: g.camOff() ? 'off' : 'on', out: has(g.outboundKind) ? String(g.outboundKind()) : null,
           level: has(g.blurClassOf) ? g.blurClassOf('me') : null } };
+      }
+      // "Mute guests": the admin's one room-wide mute. The page's Stage grant lifts it for a promoted guest.
+      case 'guard.mute_guests': {
+        const b = w.document.getElementById('muteall');
+        if (!b || b.style.display === 'none') return { ok: false, error: 'The page does not offer Mute guests to the bot here (it is a host control).' };
+        if (b.classList.contains('on') !== !!a.on) b.click();
+        return { ok: true, v: { on: b.classList.contains('on') } };
       }
       default: return { ok: false, error: 'Unknown room op.' };
     }
