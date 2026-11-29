@@ -45,6 +45,8 @@ export const PLAN_GATE = '(function(){try{var session=location.href==="about:src
 // that made it, nor pile the next calls up behind it: every page call has a deadline and then fails with a typed
 // timeout (code PAGE_TIMEOUT). Reads answer in milliseconds, so theirs is under an MCP client's 20 s request limit.
 export const READ_DEADLINE_MS = 15000;
+export const WEDGE_HANGS = 2;
+const CLOSE_MS = 20000;
 export function withDeadline(p, ms, what) {
   let t = null;
   const late = new Promise((_, reject) => {
@@ -218,7 +220,13 @@ export class MeetingBotDriver {
 
   // A page call that failed because the page, frame or browser is gone marks the browser lost.
   dead(e) {
-    if (isDeadPage(e)) this.lose('a page call answered: ' + String((e && e.message) || e).split('\n')[0].slice(0, 160));
+    // A page that times out WEDGE_HANGS calls in a row with no answer between is wedged (seen live: a renderer at its
+    // cgroup memory ceiling answered nothing for hours while the bot logged guard.error every tick). Treat it as lost:
+    // the next call closes the browser and starts a fresh one, and the guard rejoins.
+    if (e && e.code === 'PAGE_TIMEOUT') {
+      this.hangs = (this.hangs || 0) + 1;
+      if (this.hangs >= WEDGE_HANGS) { this.hangs = 0; this.lose('the meeting page stopped answering (' + WEDGE_HANGS + ' calls in a row timed out)'); }
+    } else if (isDeadPage(e)) this.lose('a page call answered: ' + String((e && e.message) || e).split('\n')[0].slice(0, 160));
     return e;
   }
 
@@ -620,6 +628,7 @@ export class MeetingBotDriver {
       ? this.turnsOp(sessionId, op, args || {})
       : withDeadline(this.bot.app.evaluate(roomPageOp, { id: String(sessionId), op, args: args || {}, oldSite: OLD_SITE, waitMs: 15000 }), this.callMs(), op))
       .catch((e) => { throw this.dead(e); });
+    this.hangs = 0;   // the page answered
     if (!r || !r.ok) throw new Error((r && r.error) || 'The meeting page did not answer.');
     return r.v;
   }
@@ -904,6 +913,7 @@ export class MeetingBotDriver {
     const bot = this.bot;
     this.bot = null;
     this.state = 'stopped';
-    if (bot && bot.ctx) await bot.ctx.close().catch(() => {});
+    // A wedged browser may not close politely: wait a bounded time, then go on.
+    if (bot && bot.ctx) await Promise.race([bot.ctx.close().catch(() => {}), new Promise((r) => { const t = setTimeout(r, CLOSE_MS); if (t.unref) t.unref(); })]);
   }
 }

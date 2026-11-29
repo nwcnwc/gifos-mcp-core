@@ -267,3 +267,40 @@ test('a worker whose browser is lost refuses new calls and exits so the pool res
     assert.equal(exitCode, 1);
   } finally { process.exit = realExit; }
 });
+
+test('a meeting page that times out two calls in a row is lost, and the next call starts a fresh browser', async () => {
+  const { d, b, lost, done } = makeDriver();
+  let keep = null;
+  try {
+    d.cfg.timeoutMs = 60;
+    keep = setInterval(() => {}, 50);   // the deadline timer is unref'd
+    await d.ensureStarted();
+    const hung = () => new Promise(() => {});
+    b.app.evaluate = hung;
+    await assert.rejects(d.room('s1', 'guard.state', {}), /did not answer \(guard\.state\)/);
+    assert.equal(lost.length, 0, 'one timeout is not a wedge');
+    await assert.rejects(d.room('s1', 'guard.state', {}), /did not answer/);
+    assert.equal(lost.length, 1, 'the second in a row marks the browser lost');
+    assert.match(lost[0].why, /stopped answering/);
+    await d.ensureStarted();
+    assert.equal(b.n, 2, 'a fresh browser started');
+    assert.equal(b.closes, 1, 'the wedged one was closed');
+  } finally { clearInterval(keep); done(); }
+});
+
+test('an answer between two timeouts clears the count', async () => {
+  const { d, b, lost, done } = makeDriver();
+  let keep = null;
+  try {
+    d.cfg.timeoutMs = 60;
+    keep = setInterval(() => {}, 50);   // the deadline timer is unref'd
+    await d.ensureStarted();
+    b.app.evaluate = () => new Promise(() => {});
+    await assert.rejects(d.room('s1', 'guard.state', {}));
+    b.app.evaluate = async () => ({ ok: true, v: { fine: 1 } });
+    assert.deepEqual(await d.room('s1', 'guard.state', {}), { fine: 1 });
+    b.app.evaluate = () => new Promise(() => {});
+    await assert.rejects(d.room('s1', 'guard.state', {}));
+    assert.equal(lost.length, 0);
+  } finally { clearInterval(keep); done(); }
+});
