@@ -298,8 +298,9 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   }
   const people = state.people || [];
   // Stage off: the lead greets, and a co-admin does not (it does not greet them later either).
-  // Stage on: the lead greets, and only while it is on the Stage (one greeter, so two bots never both welcome a person).
-  const mayGreet = policy.stage ? (lead && !!(state.stage && state.stage.me_on)) : lead;
+  // Stage on: the greeter is the bot on the Stage, whatever its role after restarts; both on it: the lead (one greeter, so two bots never both welcome a person).
+  const sg = state.stage || {};
+  const mayGreet = policy.stage ? (!!sg.me_on && (lead || !sg.sibling_on)) : lead;
   if (!mayGreet) { if (mem.seen) for (const p of people) mem.seen.add(p.id); mem.queue = []; return; }
   if (!mem.seen) { mem.seen = new Set(people.map((p) => p.id)); return; }   // who was here when this bot became the lead: not newcomers
   for (const p of people) {
@@ -418,7 +419,7 @@ export class RoomGuard {
         let snap = null;
         try { snap = await this.ctx.bot.room(m.session_id, 'stage.get', {}); }
         catch (e) { this.note('guard.stage_failed', { text: String((e && e.message) || e).slice(0, 200) }); }
-        if (snap) { stageNow = stageView(st, snap, this.botName()); this.mem.names = stageNow.people.map((q) => q.name); this.mem.stageIds = stageNow.on_stage.filter((q) => !q.bot).map((q) => q.id); st.stage = { me_on: stageNow.me_on }; }
+        if (snap) { stageNow = stageView(st, snap, this.botName()); this.mem.names = stageNow.people.map((q) => q.name); this.mem.stageIds = stageNow.on_stage.filter((q) => !q.bot).map((q) => q.id); st.stage = { me_on: stageNow.me_on, sibling_on: stageNow.sibling_on }; }
         else st.stage = { me_on: false };
       }
       // A new live release on the site: reload now if it is this seat's turn (siteTurn), else keep the room meanwhile.

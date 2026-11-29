@@ -416,3 +416,30 @@ test('page ops: guard.state reads the clear right; guard.noblur picks No blur th
   r = await run(old, 'guard.state', { want: '' });
   assert.equal(r.v.clear, null);
 });
+
+test('Stage on: exactly one bot greets, whatever lead/coadmin/Stage arrangement a restart leaves (the bot on the Stage; both on it: the lead)', () => {
+  const pass = (stage) => st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people: [{ id: 'sib', name: B1, admin: true }, { id: 'g', name: 'Guest' }], stage });
+  const greetsAt = (rank, stage) => {
+    const m = Object.assign(newMemory(), { credLoaded: true });
+    const p = pol({ stage: true, rank });
+    plan(pass(stage), p, m, 1000);                 // newcomers before this are "already here"
+    const s2 = st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people: [{ id: 'sib', name: B1, admin: true }, { id: 'g', name: 'Guest' }, { id: 'new', name: 'Newbie' }], stage });
+    plan(s2, p, m, 5000);
+    const r = plan(s2, p, m, 20000);
+    return { role: r.role, greet: r.greet };
+  };
+  // arrangement 1: lead (rank 0) on the Stage alone
+  assert.deepEqual(greetsAt(0, { me_on: true, sibling_on: false }).greet, ['Newbie']);
+  assert.equal(greetsAt(1, { me_on: false, sibling_on: true }).greet, null);
+  // after a role flip: the lead (rank 0) is off the Stage, the coadmin (rank 1) is the one on it: the coadmin greets, the lead does not
+  const lead = greetsAt(0, { me_on: false, sibling_on: true });
+  const co = greetsAt(1, { me_on: true, sibling_on: false });
+  assert.equal(lead.role, 'lead'); assert.equal(lead.greet, null);
+  assert.equal(co.role, 'coadmin'); assert.deepEqual(co.greet, ['Newbie']);
+  // both on the Stage: only the lead
+  assert.deepEqual(greetsAt(0, { me_on: true, sibling_on: true }).greet, ['Newbie']);
+  assert.equal(greetsAt(1, { me_on: true, sibling_on: true }).greet, null);
+  // neither on the Stage: nobody (the Stage host puts one up first)
+  assert.equal(greetsAt(0, { me_on: false, sibling_on: false }).greet, null);
+  assert.equal(greetsAt(1, { me_on: false, sibling_on: false }).greet, null);
+});

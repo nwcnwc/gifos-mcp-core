@@ -87,6 +87,8 @@ export function stageView(state, stage, botName) {
     me_on: !!(sg.bot_on_stage || on.some((s) => s && (s.bot || idsMatch(s.id, me)))),
     am_admin: !!(st.host || (st.capture && st.capture.mine)),
     botName: botName || '',
+    // another admin/bot seat (a sibling) is on the Stage too: the lead then greets, else whoever is on the Stage
+    sibling_on: on.some((s) => s && !idsMatch(s.id, me) && isBot(s)),
     seats,
     on_stage: on.map((s) => ({ id: s.id, name: s.name || '', bot: isBot(s) })),
     people: people.map((p) => {

@@ -172,10 +172,10 @@ test('the greeting is only from the staged bot, by first name, and fits a meetin
   plan(at([{ id: 'x', name: 'Old' }], false), p, off, 1000);
   plan(at([{ id: 'x', name: 'Old' }, { id: 'a', name: 'Ana' }], false), p, off, 2000);
   assert.equal(plan(at([{ id: 'x', name: 'Old' }, { id: 'a', name: 'Ana' }], false), p, off, 30000).greet, null);
-  // A co-admin on the stage does NOT greet (the lead does: one greeter, never two bots welcoming the same person).
+  // A co-admin on the stage greets only when the lead is NOT also up (both up: the lead does; one greeter, never two bots).
   const co = Object.assign(newMemory(), { credLoaded: true });
   const sib = [{ id: 'mia', name: 'Mia', admin: true }];
-  const pass = (people, me_on) => held(people, { subscription: { held: true, via: 'pass' }, stage: { me_on } });
+  const pass = (people, me_on) => held(people, { subscription: { held: true, via: 'pass' }, stage: { me_on, sibling_on: true } });
   plan(pass(sib, true), pol({ stage: true, rank: 1 }), co, 1000);
   plan(pass(sib.concat([{ id: 'a', name: 'Ana' }]), true), pol({ stage: true, rank: 1 }), co, 2000);
   r = plan(pass(sib.concat([{ id: 'a', name: 'Ana' }]), true), pol({ stage: true, rank: 1 }), co, 12000);
@@ -485,4 +485,13 @@ test('first-line grace: a promoted person gets stage_first_s from the step-up to
   planStage(up, q, 5000, p);
   d = planStage(up, q, 5000 + 120000, p);
   assert.equal(d.note, 'idle', 'silent for the whole grace: back to the row');
+});
+
+test('stageView: sibling_on is true only for ANOTHER admin/bot seat on the Stage', () => {
+  const people = [{ id: 'me', name: 'Mia', admin: true }, { id: 'sib', name: 'Leo', admin: true }, { id: 'g', name: 'Guest' }];
+  const sv = (on) => stageView({ me: 'me', people }, { seats: 5, on_stage: on }, 'Mia');
+  assert.equal(sv([{ id: 'me', bot: true }]).sibling_on, false);
+  assert.equal(sv([{ id: 'sib', name: 'Leo' }]).sibling_on, true);
+  assert.equal(sv([{ id: 'g', name: 'Guest' }]).sibling_on, false);
+  assert.equal(sv([{ id: 'me', bot: true }, { id: 'sib' }]).sibling_on, true);
 });
