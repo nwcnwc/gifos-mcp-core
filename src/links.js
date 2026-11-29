@@ -10,7 +10,7 @@
 // seed never leave this process and are never returned.
 import crypto from 'node:crypto';
 
-const ROOM_RE = /^[A-Za-z0-9-]{1,64}$/;
+import { roomName } from './room-name.js';
 const PBKDF2_ROUNDS = 310000;
 // DER header of a PKCS#8 Ed25519 private key; the 32-byte seed follows it.
 const ED25519_PKCS8 = Buffer.from('302e020100300506032b657004220420', 'hex');
@@ -25,7 +25,8 @@ export function newRoom() {
 }
 
 export function hostSeed(room, password) {
-  if (!ROOM_RE.test(String(room || ''))) throw new Error('Room name is not valid.');
+  room = roomName(String(room || ''));   // the NFC name: the key derives from it exactly
+  if (!room) throw new Error('Room name is not valid.');
   if (!password) throw new Error('A host password is needed to make a host link.');
   return new Promise((resolve, reject) => {
     crypto.pbkdf2(String(password), 'gifos-admin:' + room, PBKDF2_ROUNDS, 32, 'sha256', (e, key) => (e ? reject(e) : resolve(key)));
@@ -60,13 +61,14 @@ function routed(gifosUrl) {
 // release's router reads (relay= and at= ride along); a local site has no router, so the link is the page itself:
 // run.html#… (it forwards a room to its meeting page) or cast.html#….
 function roomLink(gifosUrl, page, room, { relay, verifier, at } = {}) {
+  // the room is percent-encoded (encodeURIComponent), like every GifOS link
   const h = new URLSearchParams();
-  h.set('room', room);
   if (verifier) h.set('v', verifier);
   if (at) h.set('at', String(at));
   if (relay) h.set('relay', relay);
   const file = routed(gifosUrl) || !relay ? '/' + page : (page === 'cast' ? '/cast.html' : '/run.html');
-  return base(gifosUrl) + file + '#' + h.toString();
+  const rest = h.toString();
+  return base(gifosUrl) + file + '#room=' + encodeURIComponent(roomName(room) || room) + (rest ? '&' + rest : '');
 }
 
 // A meeting link. verifier makes it a room the host runs (admin room).
@@ -112,11 +114,12 @@ function linkFields(link) {
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
   const h = new URLSearchParams(u.hash.replace(/^#/, ''));
   const kind = /^\/(meet|cast)(?:\/|$)/i.exec(u.pathname);
-  const path = /^\/(?:meet|cast)\/([A-Za-z0-9-]{1,64})(?:\/([a-fA-F0-9]{16,64}))?\/?$/.exec(u.pathname);
+  const path = /^\/(?:meet|cast)\/([^\/]+)(?:\/([a-fA-F0-9]{16,64}))?\/?$/.exec(u.pathname);
   let room = '', verifier = '', cast = !!kind && kind[1].toLowerCase() === 'cast';
-  if (path) { room = path[1]; verifier = path[2] || ''; }
+  if (path) { try { room = decodeURIComponent(path[1]); } catch (e) { room = ''; } verifier = path[2] || ''; }
   else if (h.get('room')) { room = h.get('room'); verifier = h.get('v') || ''; if (!kind) cast = /\/cast\.html$/i.test(u.pathname); }
-  if (!ROOM_RE.test(room)) return null;
+  room = roomName(room);
+  if (!room) return null;
   if (verifier && !/^[a-fA-F0-9]{16,64}$/.test(verifier)) verifier = '';
   return { room, verifier: verifier.toLowerCase(), cast };
 }

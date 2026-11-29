@@ -247,7 +247,7 @@ export class Booth {
   // The broadcast PAGE is the broadcast (GifOS docs/links.md): /cast#room=&v= on gifos.app, cast.html#… on a local site.
   link() {
     const routed = /(^|\.)gifos\.app$/i.test(new URL(this.base()).hostname);
-    return this.base() + (routed ? '/cast' : '/cast.html') + '#room=' + this.room + '&v=' + this.verifier;
+    return this.base() + (routed ? '/cast' : '/cast.html') + '#room=' + encodeURIComponent(this.room) + '&v=' + this.verifier;
   }
   note(ev, data) {
     this.lastEvent = { t: new Date().toISOString(), ev, ...(data || {}) };

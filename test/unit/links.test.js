@@ -11,7 +11,7 @@ test('the host key is derived the way GifOS derives it', async () => {
   assert.match(a.seedHex, /^[0-9a-f]{64}$/);
   const b = await hostKey('zz9-test', 'Ünïcode påss 🙂');
   assert.equal(b.verifier, 'c6707b849eea62c5eeb9e525');
-  await assert.rejects(() => hostKey('bad room!', 'x'), /Room name/);
+  await assert.rejects(() => hostKey('bad/room!', 'x'), /Room name/);
   await assert.rejects(() => hostKey('abc', ''), /host password/);
 });
 
@@ -136,4 +136,14 @@ test('a Visit link must be https', () => {
   assert.throws(() => cleanVisit('http://example.org'), /https/);
   assert.throws(() => cleanVisit('javascript:alert(1)'), /https/);
   assert.throws(() => cleanVisit('not a url'), /not a URL/);
+});
+
+test('room names: only "/" and "&" are illegal; links percent-encode; NFC look-alikes are one room', async () => {
+  const l = meetingLink('https://gifos.app', 'Nathan Smith', { verifier: 'a'.repeat(24) });
+  assert.equal(l, 'https://gifos.app/meet#room=Nathan%20Smith&v=' + 'a'.repeat(24));
+  assert.equal(roomFromLink(l), 'Nathan Smith');
+  assert.equal(roomFromLink('https://gifos.app/meet/Nathan%20Smith/' + 'a'.repeat(24)), 'Nathan Smith');
+  assert.equal(roomFromLink('https://gifos.app/meet#room=a%2Fb'), '');
+  assert.equal((await hostKey('Café', 'x')).verifier, (await hostKey('Café', 'x')).verifier);
+  await assert.rejects(() => hostKey('a&b', 'x'), /Room name/);
 });
