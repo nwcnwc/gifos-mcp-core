@@ -38,7 +38,7 @@
     "kokoro-js": "1.2.1",
     "playwright": "1.61.1",
     "zod": "3.25.76",
-    "@gifos-app/agent": "https://codeload.github.com/nwcnwc/gifos-agent/tar.gz/9e595027b398dbc77043a8c24e2f3c5a7ab65756"
+    "@gifos-app/agent": "https://codeload.github.com/nwcnwc/gifos-agent/tar.gz/675ff8264c582a6a85a51f8f31afbf16ba91bd40"
   },
   "publishConfig": {
     "access": "public"
