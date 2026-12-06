@@ -36,6 +36,7 @@ export class CoreBotDriver {
     this.state = 'stopped';
     this.error = '';
     this.sessions = new Map();   // id -> { meet, link, lines: [], chat: [], people: [] }
+    this.ended = new Map();      // id -> why the meeting ended that session (the SDK's 'left' reason)
     this.seq = 0;
     // Kokoro, when this process has it (same object MeetingBotDriver's hostServices() reads): loads in the
     // background, so interject() must not fail just because the first call lands before it is ready.
@@ -71,7 +72,18 @@ export class CoreBotDriver {
       if (l.kind === 'chat') s.chat.push({ by: l.name || '', byId: l.id || '', at: l.ts || Date.now(), text: String(l.text || '') });
       else if (l.kind === 'speech' || l.kind === 'spoken') s.lines.push((l.name || '') + ': ' + String(l.text || ''));
     });
-    meet.on('left', () => { s.gone = true; });
+    // THE SEAT ENDS WITH THE MEETING'S WORD (the SDK's 'left'): sent to the door (the host changed the password, a ban),
+    // voted off, or the core stopped. The session ends here: its tools answer "not in that meeting any more" with why.
+    meet.on('left', (d) => {
+      if (s.gone) return;
+      s.gone = true;
+      s.leftReason = String((d && (d.reason === 'manual' && d.why ? d.why : d.reason)) || 'left');
+      if (this.sessions.get(id) === s) { this.sessions.delete(id); this.ended.set(id, s.leftReason); }
+      log('core bot left ' + room + ' (session ' + id + '): ' + s.leftReason);
+    });
+    // THE SEAT FOLLOWS THE SITE (the SDK restarts it on the new signed core when the meet floor rises or a release is out):
+    // the same session, back in the same meeting.
+    meet.on('rejoined', (d) => { log('core bot rejoined ' + room + ' (session ' + id + '): ' + String((d && d.reason) || '') + ' ' + String((d && d.from) || '') + ' -> ' + String((d && d.to) || '')); });
     meet.on('password', () => { s.passwordAsked = true; });
     try {
       await transport.ready(60000);
@@ -100,7 +112,7 @@ export class CoreBotDriver {
 
   session(id) {
     const s = this.sessions.get(String(id));
-    if (!s || s.gone) throw new Error('Meeting Bot: not in that meeting any more');
+    if (!s || s.gone) { const why = this.ended.get(String(id)); throw new Error('Meeting Bot: not in that meeting any more' + (why ? ' (' + why + ')' : '')); }
     return s;
   }
 

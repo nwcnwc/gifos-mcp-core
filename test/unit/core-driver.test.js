@@ -101,3 +101,19 @@ test('core bot: interject speaks through say() once a voice engine (Kokoro) is i
   const said2 = await bot3.interject(id3, 'now it works');
   assert.equal(said2.applied, true);
 });
+
+test('core bot: sent to the door (the SDK says left), the session ends and says why', async () => {
+  const log = [];
+  const base = fakeSdk(log);
+  let emit = null;
+  const sdk = Object.assign({}, base, { async coreTransport(url, cfg) { const t = await base.coreTransport(url, cfg); const on = t.onEvent; t.onEvent = (fn) => { emit = fn; on(fn); }; return t; } });
+  const bot = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk });
+  const id = await bot.join('https://gifos.app/meet/abc', 'pw1');
+  emit({ type: 'rejoined', data: { reason: 'update', from: '0.9.28.5', to: '0.9.28.6' } });
+  assert.deepEqual((await bot.list()).map((x) => x.id), [id], 'a rejoin keeps the session');
+  emit({ type: 'left', data: { reason: 'password-changed' } });
+  assert.deepEqual(await bot.list(), [], 'the session ended');
+  await assert.rejects(bot.say(id, 'x'), /not in that meeting any more \(password-changed\)/);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(log.some((x) => x[0] === 'close'), 'the seat was closed');
+});
