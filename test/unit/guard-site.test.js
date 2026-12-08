@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { RoomGuard, normalizePolicy, siteTurn, newMemory } from '../../src/guard.js';
 import { createSiteWatch } from '../../src/site.js';
 
-const held = (people) => ({ supported: true, seated: true, me: 'me', capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people: people || [] });
+const held = (people) => ({ supported: true, seated: true, me: 'me', capture: { on: true, mine: true }, subscription: { held: true }, people: people || [] });
 const T = 1e6;   // a clock that is never 0
 const sib = (id) => ({ id, name: 'Mia', admin: true });
 

@@ -152,7 +152,7 @@ test('the greeting is only from the staged bot, by first name, and names the sou
   // A co-admin on the stage does NOT greet (the lead does: one greeter, never two bots welcoming the same person).
   const co = Object.assign(newMemory(), { credLoaded: true });
   const sib = [{ id: 'mia', name: 'Mia', admin: true }];
-  const pass = (people, me_on) => held(people, { subscription: { held: true, via: 'pass' }, stage: { me_on } });
+  const pass = (people, me_on) => held(people, { subscription: { held: true }, stage: { me_on } });
   plan(pass(sib, true), pol({ stage: true, rank: 1 }), co, 1000);
   plan(pass(sib.concat([{ id: 'a', name: 'Ana' }]), true), pol({ stage: true, rank: 1 }), co, 2000);
   r = plan(pass(sib.concat([{ id: 'a', name: 'Ana' }]), true), pol({ stage: true, rank: 1 }), co, 12000);

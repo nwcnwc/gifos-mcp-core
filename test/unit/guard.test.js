@@ -72,7 +72,7 @@ test('siblings: the co-admin fixes the password only if the lead has not, and ta
   r = plan(co({ people: [] }), pol({ rank: 1 }), m, 30000);
   assert.deepEqual(ops(r), [], 'the lead seat gone 22 s: not yet');
   r = plan(co({ people: [] }), pol({ rank: 1 }), m, 8000 + 45000 + 20000 + 1000);
-  assert.deepEqual(ops(r), ['guard.credentials']); assert.ok(r.events.some((e) => e.type === 'guard.takeover'));
+  assert.deepEqual(ops(r), ['guard.rejoin'], 'a fresh join takes the right back (an older page: leave and join)'); assert.ok(r.events.some((e) => e.type === 'guard.takeover'));
 });
 
 test('the lead greets newcomers once they have sat 10 s (not the people already there, not its sibling), batched', () => {
@@ -101,7 +101,7 @@ test('the lead greets newcomers once they have sat 10 s (not the people already 
 });
 
 test('a staff pass: every sibling holds a ticket; the lowest rank present leads, the other is co-admin until its seat goes', () => {
-  const pass = (people, o) => st(Object.assign({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people }, o));
+  const pass = (people, o) => st(Object.assign({ capture: { on: true, mine: true }, subscription: { held: true }, people }, o));
   const mB = Object.assign(newMemory(), { credLoaded: true });
   const mA = Object.assign(newMemory(), { credLoaded: true });
   // B (rank 1) alone leads and greets.
@@ -127,40 +127,49 @@ test('a staff pass: every sibling holds a ticket; the lowest rank present leads,
   assert.equal(r.role, 'lead');
 });
 
-// Seen live 2026-11-23 (both welcome bots after a restart): the staff pass's ticket moved to another meeting on both
-// siblings. Rank 0 sat as co-admin ("a sibling holds the ticket") and rank 1 as co-admin ("a sibling of lower rank
-// leads"): nobody led or greeted, then the capture ran out and both reloaded the file every 30 s, which never takes a
-// moved pass back. A moved pass is retaken only by a fresh join of the room.
-test('a staff pass whose ticket moved: each sibling joins the room again (not a reload), whatever its rank', () => {
-  const lost = (people, cap) => st({ capture: cap || { on: true, mine: true }, subscription: { held: false, via: null, pass: true, moved: 'moved' }, people });
+// Seen live 2026-11-23 (both welcome bots after a restart): the meeting's right (a staff pass) moved to another meeting
+// on both siblings; nobody led or greeted, and reloading the file every 30 s never took it back. A moved right comes
+// back only with a fresh join of the room. The guard never asks which credential carries the right (the rights wall):
+// rank 0 takes it back at once; a higher rank only once no sibling has been seen for a while, so two siblings never
+// take one right from each other (a credential that lets only one session hold it would ping-pong).
+test('a right that moved: rank 0 takes it back with a fresh join; a higher rank waits for the lead to be gone', () => {
+  const lost = (people, cap, o) => st(Object.assign({ capture: cap || { on: true, mine: true }, subscription: { held: false, moved: 'moved' }, people }, o));
   const sib = [{ id: 'b', name: B2, admin: true }];
-  for (const rank of [0, 1]) {
-    const m = Object.assign(newMemory(), { credLoaded: true });
-    let r = plan(lost(sib), pol({ rank }), m, 1000);
-    assert.equal(r.role, 'coadmin', 'rank ' + rank + ': no ticket, not the lead yet');
-    assert.deepEqual(ops(r), ['guard.rejoin'], 'rank ' + rank + ': takes the pass back with a fresh join');
-    assert.ok(r.events.some((e) => e.type === 'guard.retake'));
-    r = plan(lost(sib), pol({ rank }), m, 30000);
-    assert.deepEqual(ops(r), [], 'one fresh join a minute');
-    r = plan(lost(sib), pol({ rank }), m, 62000);
-    assert.deepEqual(ops(r), ['guard.rejoin']);
-  }
-  // The capture ran out too (nobody renewed it): still a fresh join, never the no-op reload.
+  const m0 = Object.assign(newMemory(), { credLoaded: true });
+  let r = plan(lost(sib), pol({ rank: 0 }), m0, 1000);
+  assert.equal(r.role, 'coadmin', 'no right here: not the lead yet');
+  assert.deepEqual(ops(r), ['guard.rejoin'], 'an older page: leave and join the room again');
+  assert.ok(r.events.some((e) => e.type === 'guard.retake'));
+  r = plan(lost(sib), pol({ rank: 0 }), m0, 30000);
+  assert.deepEqual(ops(r), [], 'one fresh join a minute');
+  r = plan(lost(sib, null, { retake: true }), pol({ rank: 0 }), m0, 62000);
+  assert.deepEqual(ops(r), ['guard.retake'], 'a page with guard.retake: the page joins this meeting again itself');
+  const m1 = Object.assign(newMemory(), { credLoaded: true });
+  r = plan(lost(sib, null, { retake: true }), pol({ rank: 1 }), m1, 1000);
+  assert.deepEqual(ops(r), [], 'rank 1 beside a sibling: never takes the right from it');
+  r = plan(lost([], null, { retake: true }), pol({ rank: 1 }), m1, 1000 + 45000 + 20000 + 1000);
+  assert.deepEqual(ops(r), ['guard.retake'], 'the lead is gone: rank 1 takes the right back');
+  assert.ok(r.events.some((e) => e.type === 'guard.takeover'));
+  // The capture ran out too (nobody renewed it): still a fresh join, never a reload of the file.
   const m = Object.assign(newMemory(), { credLoaded: true });
-  const r = plan(lost([], { on: false, mine: false, can_take: false }), pol({ rank: 0 }), m, 1000);
-  assert.equal(r.role, 'taking'); assert.deepEqual(ops(r), ['guard.rejoin']);
-  // Back with the ticket: rank 0 leads beside its sibling.
-  const back = plan(st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass', pass: true }, people: sib }), pol({ rank: 0 }), m, 90000);
-  assert.equal(back.role, 'lead');
-  // A subscription's moved ticket is still taken back by loading the file (the page joins a subscription again then).
-  const ms = Object.assign(newMemory(), { credLoaded: true });
-  const rs = plan(st({ subscription: { held: false, via: null, pass: false, moved: 'moved' } }), pol({ rank: 0 }), ms, 1000);
-  assert.deepEqual(ops(rs), ['guard.credentials']);
+  r = plan(lost([], { on: false, mine: false, can_take: false }, { retake: true }), pol({ rank: 1 }), m, 1000);
+  assert.equal(r.role, 'taking'); assert.deepEqual(ops(r), ['guard.retake']);
+  // Back with the right: rank 0 leads beside its sibling; rank 1 holding beside rank 0 is co-admin.
+  assert.equal(plan(st({ capture: { on: true, mine: true }, subscription: { held: true }, people: sib }), pol({ rank: 0 }), m, 90000).role, 'lead');
+  assert.equal(plan(st({ capture: { on: true, mine: true }, subscription: { held: true }, people: sib }), pol({ rank: 1 }), Object.assign(newMemory(), { credLoaded: true }), 90000).role, 'coadmin');
+  // A right that ended (revoked, inactive) is not retaken.
+  const mr = Object.assign(newMemory(), { credLoaded: true });
+  assert.deepEqual(ops(plan(st({ capture: { on: true, mine: true }, subscription: { held: false, moved: 'revoked' }, people: [] }), pol({ rank: 0 }), mr, 1000)), []);
+});
+
+test('the plan never reads which credential carries the right (no via/pass/tier/paid in src/guard.js)', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../../src/guard.js', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  assert.doesNotMatch(src, /\bsub\.(?:via|pass|tier|paid)\b|via\s*===?\s*['"]/);
 });
 
 test('siblings with different names: one key, one lead and one co-admin (pass and subscription)', () => {
   // Pass: both hold a ticket. Each sees the other as an admin seat (the page verified the shared key).
-  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people });
+  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true }, people });
   const m0 = Object.assign(newMemory(), { credLoaded: true }), m1 = Object.assign(newMemory(), { credLoaded: true });
   assert.equal(plan(pass([{ id: 'w2', name: B2, admin: true }]), pol({ rank: 0 }), m0, 1000).role, 'lead');
   assert.equal(plan(pass([{ id: 'w1', name: B1, admin: true }]), pol({ rank: 1 }), m1, 1000).role, 'coadmin');
@@ -180,7 +189,7 @@ test('siblings with different names: one key, one lead and one co-admin (pass an
 
 test('security: a visitor with a sibling\'s NAME but not its key is not a sibling', () => {
   // Pass: rank 1 beside a visitor named like the lead still leads (the visitor is no admin), and greets it.
-  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people });
+  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true }, people });
   const m = Object.assign(newMemory(), { credLoaded: true });
   let r = plan(pass([{ id: 'x', name: 'Old' }]), pol({ rank: 1 }), m, 1000);
   for (const name of [B1, B2]) {
@@ -194,7 +203,7 @@ test('security: a visitor with a sibling\'s NAME but not its key is not a siblin
   const c = Object.assign(newMemory(), { credLoaded: true });
   plan(sub([{ id: 'w1', name: B1, admin: true }]), pol({ rank: 1 }), c, 1000);
   r = plan(sub([{ id: 'v', name: B1 }]), pol({ rank: 1 }), c, 1000 + 45000 + 20000 + 1000);
-  assert.deepEqual(ops(r), ['guard.credentials']); assert.ok(r.events.some((e) => e.type === 'guard.takeover'));
+  assert.deepEqual(ops(r), ['guard.rejoin'], 'a fresh join takes the right back (an older page: leave and join)'); assert.ok(r.events.some((e) => e.type === 'guard.takeover'));
   // A host room: a visitor named like the host bot is no host.
   const hp = normalizePolicy({ link: 'https://gifos.app/meet/r/abc', mode: 'admin', host_password: 'host-pw', rank: 1 }, '/');
   assert.equal(plan(st({ host: true, people: [{ id: 'v', name: B1 }] }), hp, newMemory(), 1000).role, 'lead');
@@ -205,7 +214,7 @@ test('security: a visitor with a sibling\'s NAME but not its key is not a siblin
 });
 
 test('a lead that steps down and back up does not greet a sibling that came and went, nor anyone who left', () => {
-  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people });
+  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true }, people });
   const m = Object.assign(newMemory(), { credLoaded: true });
   plan(pass([{ id: 'x', name: 'Old' }]), pol({ rank: 1 }), m, 1000);                                   // lead alone
   plan(pass([{ id: 'x', name: 'Old' }, { id: 'w1', name: B1 }, { id: 'g', name: 'Gus' }]), pol({ rank: 1 }), m, 2000);   // sibling sits as a guest; Gus too
@@ -291,16 +300,46 @@ test('page ops: state reads capture, password, people; credentials, capture and 
   const ms = pf.doc.querySelectorAll()[0].contentWindow.GifOS.meetSubs;
   ms.meeting = () => ({ held: false, moved: null, tier: null, paid: false }); ms.passMeeting = () => ({ held: true, moved: null });
   r = await run(pf, 'guard.state', { want: '' });
-  assert.deepEqual(r.v.subscription, { held: true, via: 'pass', pass: true, moved: null, tier: 'pass', paid: true });
+  assert.deepEqual(r.v.subscription, { held: true, moved: null }, 'held or not, never which credential');
   ms.passMeeting = () => ({ held: false, moved: 'moved' });
   r = await run(pf, 'guard.state', { want: '' });
-  assert.deepEqual(r.v.subscription, { held: false, via: null, pass: true, moved: 'moved', tier: null, paid: false }, 'a lost pass still says a pass rides here');
+  assert.deepEqual(r.v.subscription, { held: false, moved: 'moved' }, 'a lost right says where it went, never which credential');
   const other = frame({ capOn: true, mine: false });
   r = await run(other, 'guard.password', { value: '' });
   assert.equal(r.ok, false); assert.match(r.error, /host, or whoever took charge/);
   const open = frame();
   r = await run(open, 'guard.capture', {});
   assert.equal(r.ok, true); assert.equal(open.ids.capbtn.clicks, 1);
+});
+
+test('page ops on a page with the rights face (0.9.28.116+): no purchase object; install, in and retake', async () => {
+  const fr = frame({ capOn: true, mine: true });
+  const w = fr.doc.querySelectorAll()[0].contentWindow;
+  const calls = { install: 0, retake: 0 };
+  let right = { held: false, moved: 'moved' };
+  const face = Object.assign(async () => ({ signed: true, roomLimit: 20 }), {
+    install: async (u8) => { calls.install = u8.length; return { took: { plan: false, passes: 1 } }; },
+    in: () => Object.freeze(Object.assign({ can: () => true }, right)),
+    retake: async () => { calls.retake++; right = { held: true, moved: null }; return Object.freeze(Object.assign({ can: () => true }, right)); },
+  });
+  delete w.GifOS.meetSubs; w.GifOS.rights = face;
+  let r = await run(fr, 'guard.state', { want: '' });
+  assert.equal(r.v.supported, true, 'supported with no GifOS.meetSubs');
+  assert.equal(r.v.retake, true);
+  assert.deepEqual(r.v.subscription, { held: false, moved: 'moved' });
+  r = await run(fr, 'guard.credentials', { gif_b64: Buffer.from('GIF89a-bytes').toString('base64') });
+  assert.equal(r.ok, true); assert.equal(calls.install, 12); assert.deepEqual(r.v.took, { plan: false, passes: 1 });
+  assert.ok(ROOM_OPS.includes('guard.retake'));
+  r = await run(fr, 'guard.retake', {});
+  assert.equal(r.ok, true); assert.deepEqual(r.v, { held: true, moved: null }); assert.equal(calls.retake, 1);
+  r = await run(fr, 'guard.state', { want: '' });
+  assert.deepEqual(r.v.subscription, { held: true, moved: null });
+  // An older page (GifOS.meetSubs): supported, no retake op (the guard leaves and joins instead).
+  const old = frame({ capOn: true, mine: true });
+  r = await run(old, 'guard.state', { want: '' });
+  assert.equal(r.v.supported, true); assert.equal(r.v.retake, false);
+  r = await run(old, 'guard.retake', {});
+  assert.equal(r.ok, false);
 });
 
 test('guard.state reports rights from GifOS.rights()', async () => {
@@ -324,7 +363,7 @@ test('policy: voice (a Kokoro id) and picture (a path) are optional and checked'
 // ---- no_blur: the host's own No blur pick after the room's clear right came on (GifOS 0.9.28.34 'repick') ----
 test('no_blur: off by default; on, a captor whose picture is held picks No blur, at most once a minute', () => {
   assert.equal(pol().no_blur, false); assert.equal(pol({ no_blur: true }).no_blur, true);
-  const held = (clear, o) => st(Object.assign({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass', pass: true }, clear }, o || {}));
+  const held = (clear, o) => st(Object.assign({ capture: { on: true, mine: true }, subscription: { held: true }, clear }, o || {}));
   const m = Object.assign(newMemory(), { credLoaded: true });
   assert.deepEqual(ops(plan(held({ mode: 'stage', level: 1, order: false }), pol(), m, 1000)), [], 'policy off: nothing');
   const p = pol({ no_blur: true });
@@ -342,7 +381,7 @@ test('no_blur: off by default; on, a captor whose picture is held picks No blur,
 
 test('no_blur: a co-admin sibling picks too; with stage on only while on the Stage; a stranger-held room never', () => {
   const p = pol({ no_blur: true, stage: true, rank: 1 });
-  const co = (clear, onStage) => st({ capture: { on: true, mine: true }, subscription: { held: true, via: 'pass', pass: true }, people: [{ id: 'sib', name: 'B', admin: true }], clear, stage: { me_on: onStage } });
+  const co = (clear, onStage) => st({ capture: { on: true, mine: true }, subscription: { held: true }, people: [{ id: 'sib', name: 'B', admin: true }], clear, stage: { me_on: onStage } });
   const m = Object.assign(newMemory(), { credLoaded: true });
   assert.ok(!ops(plan(co({ mode: 'stage', level: 2, order: false }, false), p, m, 1000)).includes('guard.noblur'), 'off the Stage: the right does not cover it yet');
   assert.ok(ops(plan(co({ mode: 'stage', level: 2, order: false }, true), p, m, 2000)).includes('guard.noblur'));
