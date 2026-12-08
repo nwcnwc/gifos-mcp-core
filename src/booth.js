@@ -107,11 +107,13 @@ function pageState() {
   };
 }
 
-// Runs INSIDE the host page: gifos.tv orders with the GifOS site's own signing, proof of work and canvas.
-async function tvInPage({ op, seed, rk, f }) {
-  const net = window.GifOS && GifOS.net;
-  const API = String((window.GifOS && GifOS.tvPublish && GifOS.tvPublish.api) || window.GIFOS_TV_API || 'https://gifos.tv').replace(/\/+$/, '');
-  const KEY = 'gifos_tv:' + rk;
+// Runs INSIDE the host page. The listing order (proof of work, the signed thumbnail, listing and on-air note, the
+// read-back, Stop listing) is the page's Core's own, GifOS.tvAir.list / unlist (js/meet-tvair.js), the one every host
+// uses; this booth only makes the thumbnail, as the Publish dialog does: a picture file or a still of the Stage, drawn
+// to 640x360 (cover), checked on this computer by the page's own still check (GifOS.explicit.checkStill).
+async function tvInPage({ op, rk, f }) {
+  const A = window.GifOS && GifOS.tvAir;
+  const API = String((A && A.api) || window.GIFOS_TV_API || 'https://gifos.tv').replace(/\/+$/, '');
   const [name, v] = rk.split('.');
   const readListing = async () => {
     const r = await fetch(API + '/api/l/' + name + '/' + v, { credentials: 'omit', cache: 'no-store' });
@@ -121,21 +123,11 @@ async function tvInPage({ op, seed, rk, f }) {
   };
   try {
     if (op === 'read') return { ok: true, listing: await readListing() };
-    if (!net || typeof net.edKeysFromSeedHex !== 'function' || typeof net.edSign !== 'function') return { ok: false, error: 'This GifOS page cannot sign gifos.tv orders.' };
-    const keys = await net.edKeysFromSeedHex(seed);
-    const sign = async (act, extra) => { const sp = JSON.stringify(Object.assign({ act, ts: Date.now(), room: rk, by: 'mcp' }, extra || {})); return { sp, sig: await net.edSign(keys.priv, sp), pub: keys.pubB64 }; };
-    const post = async (w, jt) => { const r = await fetch(API + '/api/order', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ w, jt: jt || undefined }) }); const j = await r.json().catch(() => ({})); j.status = r.status; return j; };
+    if (!A || typeof A.list !== 'function') return { ok: false, error: 'This GifOS page cannot list on gifos.tv.' };
     if (op === 'unlist') {
-      const j = await post(await sign('tvunlist', {}));
-      if (!j.ok && j.status !== 404) return { ok: false, error: 'gifos.tv did not take the stop: ' + (j.error || j.status) };
-      try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ }
-      return { ok: true, listed: false };
+      const j = await A.unlist();
+      return j.ok ? { ok: true, listed: false } : { ok: false, error: 'gifos.tv did not take the stop: ' + j.error };
     }
-    // The person check, as the page earns it for gifos.tv.
-    const ticket = net.relayTicket({ relayBase: API + '/api', sid: 'tv' });
-    const dev = Array.from(crypto.getRandomValues(new Uint8Array(6))).map((b) => b.toString(16).padStart(2, '0')).join('');
-    const token = async () => { await ticket.prepare(dev); return ticket.token(dev); };
-    // The thumbnail: a picture file or a still of the Stage, drawn to 640x360 (cover) and kept under 240 KB.
     let canvas = null;
     const cover = (src, sw, sh) => { const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 640, 360); const s = Math.max(640 / sw, 360 / sh); g.drawImage(src, (640 - sw * s) / 2, (360 - sh * s) / 2, sw * s, sh * s); return c; };
     if (f.thumbB64) {
@@ -147,42 +139,25 @@ async function tvInPage({ op, seed, rk, f }) {
       let best = null, area = 0;
       for (const vid of Array.from(document.querySelectorAll('video')).concat(window.__boothVideos || [])) {
         if (!vid.videoWidth || vid.readyState < 2) continue;
-        const a = vid.videoWidth * vid.videoHeight;
-        if (a > area) { area = a; best = vid; }
+        const ar = vid.videoWidth * vid.videoHeight;
+        if (ar > area) { area = ar; best = vid; }
       }
       if (!best) return { ok: false, error: 'Nothing is showing on the Stage yet: play a video first, or give a thumbnail file.' };
       canvas = cover(best, best.videoWidth, best.videoHeight);
     }
-    let thumb = '';
-    let jt = await token();
-    // The thumbnail is checked for sexually explicit content on this computer first, by the GifOS page's own on-device
-    // check (the same one a host's page runs); gifos.tv takes no thumbnail without its verdict. A picture that trips it,
-    // or that could not be checked, is not uploaded and the listing uses the standard picture.
-    let verdict = null, thumbNote = '';
+    let thumb = f.keepThumb ? { keep: f.keepThumb } : 'none', thumbNote = '';
     if (canvas) {
       const E = window.GifOS && GifOS.explicit;
       const r = E ? await E.checkStill(canvas).catch(() => null) : null;
-      if (r && r.ok && r.verdict) verdict = r.verdict;
-      else { canvas = null; thumbNote = r ? 'The thumbnail was not used: it may show nudity or sexual content. The listing uses the standard picture.' : 'The thumbnail was not used: this page could not check it. The listing uses the standard picture.'; }
+      if (r && r.ok && r.verdict) {
+        let blob = null;
+        for (const q of [0.85, 0.75, 0.6, 0.45]) { blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', q)); if (blob && blob.size <= 240 * 1024) break; }
+        thumb = { jpeg: await blob.arrayBuffer(), verdict: r.verdict };
+      } else thumbNote = r ? 'The thumbnail was not used: it may show nudity or sexual content. The listing uses the standard picture.' : 'The thumbnail was not used: this page could not check it. The listing uses the standard picture.';
     }
-    if (canvas) {
-      let blob = null;
-      for (const q of [0.85, 0.75, 0.6, 0.45]) { blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', q)); if (blob && blob.size <= 240 * 1024) break; }
-      const bytes = await blob.arrayBuffer();
-      const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map((b) => b.toString(16).padStart(2, '0')).join('');
-      const r = await fetch(API + '/api/thumb', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'image/jpeg', 'x-gifos-jt': jt || '', 'x-gifos-order': JSON.stringify(await sign('tvthumb', { sha, chk: verdict })) }, body: bytes });
-      const j = await r.json().catch(() => ({}));
-      if (!j.ok) return { ok: false, error: 'The thumbnail did not upload: ' + (j.error || r.status) };
-      thumb = j.thumb;
-      jt = await token();
-    } else if (f.keepThumb) thumb = f.keepThumb;
-    // The kind, as the page shows it: Prerecorded while the Rebroadcast plays (the page's own on-air notes keep it current).
-    const kind = document.body.classList.contains('rb-on') ? 'pre' : 'live';
-    const j = await post(await sign('tvlist', { title: f.title, desc: f.desc || '', thumb, tip: f.tip || '', pw: f.pw ? 1 : 0, cat: f.cat || 'chat', tags: Array.isArray(f.tags) ? f.tags.slice(0, 3) : [], lang: f.lang || 'en', k: kind }), jt);
-    if (!j.ok) return { ok: false, error: 'The listing was not published: ' + (j.error || j.status) };
-    // The page's own "listed" mark: from here the page goes on air and keeps the listing live while it hosts.
-    try { localStorage.setItem(KEY, JSON.stringify({ url: j.url, at: Date.now(), delisted: !!j.delisted })); } catch (e) { /* no storage */ }
-    return { ok: true, url: j.url, delisted: !!j.delisted, thumb: j.thumb != null ? j.thumb : thumb, thumb_note: thumbNote || undefined, listing: await readListing() };
+    const j = await A.list({ title: f.title, desc: f.desc || '', tip: f.tip || '', pw: f.pw ? 1 : 0, cat: f.cat || 'chat', tags: Array.isArray(f.tags) ? f.tags.slice(0, 3) : [], lang: f.lang || 'en', thumb });
+    if (!j.ok) return { ok: false, error: 'The listing was not published: ' + j.error };
+    return { ok: true, url: j.url, delisted: !!j.delisted, thumb: j.thumb, thumb_note: thumbNote || j.thumbNote || undefined, listing: await readListing() };
   } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
 }
 
@@ -557,14 +532,14 @@ export class Booth {
   //   f: { title, desc, thumbB64 (picture file bytes) | fromStage, tip, pw, keepThumb, cat, tags, lang }
   async tvList(f) {
     this.need();
-    const r = await this.page.evaluate(tvInPage, { op: 'list', seed: this.seedHex, rk: this.room + '.' + this.verifier, f });
+    const r = await this.page.evaluate(tvInPage, { op: 'list', rk: this.room + '.' + this.verifier, f });
     if (!r.ok) throw new Error(r.error);
     this.note('tv.listed', { url: r.url });
     return r;
   }
   async tvUnlist() {
     this.need();
-    const r = await this.page.evaluate(tvInPage, { op: 'unlist', seed: this.seedHex, rk: this.room + '.' + this.verifier });
+    const r = await this.page.evaluate(tvInPage, { op: 'unlist', rk: this.room + '.' + this.verifier });
     if (!r.ok) throw new Error(r.error);
     this.note('tv.unlisted');
     return r;
