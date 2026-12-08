@@ -149,8 +149,9 @@ export function plan(state, policy, mem, now) {
     act(state.retake ? 'guard.retake' : 'guard.rejoin', {}, why);
     return true;
   };
-  // gone: the right left for another meeting or another seat, or the place is full; revoked/inactive come back never
-  const gone = !sub.held && (sub.moved === 'moved' || sub.moved === 'full');
+  // gone: this seat's right went elsewhere (another meeting or seat, no place free, kept off this meeting...); a revoked
+  // right never comes back, so it is never asked for again
+  const gone = !sub.held && !!sub.moved && sub.moved !== 'revoked';
   const MOVED = 'this meeting\'s right went to another meeting or seat; a fresh join of the room takes it back';
   const wantPw = policy.password || '';
   // The password: wrong means set when it should be none, or (state.password_ok false) not the value it should be.

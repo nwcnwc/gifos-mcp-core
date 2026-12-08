@@ -157,7 +157,9 @@ test('a right that moved: rank 0 takes it back with a fresh join; a higher rank 
   // Back with the right: rank 0 leads beside its sibling; rank 1 holding beside rank 0 is co-admin.
   assert.equal(plan(st({ capture: { on: true, mine: true }, subscription: { held: true }, people: sib }), pol({ rank: 0 }), m, 90000).role, 'lead');
   assert.equal(plan(st({ capture: { on: true, mine: true }, subscription: { held: true }, people: sib }), pol({ rank: 1 }), Object.assign(newMemory(), { credLoaded: true }), 90000).role, 'coadmin');
-  // A right that ended (revoked, inactive) is not retaken.
+  // Any other word for where it went (kept, inactive...) is taken back the same way, one fresh join a minute.
+  assert.deepEqual(ops(plan(st({ capture: { on: false, mine: false, can_take: false }, subscription: { held: false, moved: 'kept' }, people: [], retake: true }), pol({ rank: 0 }), Object.assign(newMemory(), { credLoaded: true }), 1000)), ['guard.retake']);
+  // A revoked right is never asked for again.
   const mr = Object.assign(newMemory(), { credLoaded: true });
   assert.deepEqual(ops(plan(st({ capture: { on: true, mine: true }, subscription: { held: false, moved: 'revoked' }, people: [] }), pol({ rank: 0 }), mr, 1000)), []);
 });
