@@ -333,7 +333,7 @@ export class MeetingBotDriver {
     }
     await page.goto(this.cfg.gifosUrl + '/index.html', { waitUntil: 'domcontentloaded', timeout: this.cfg.timeoutMs });
     await page.waitForFunction(() => window.GifOS && GifOS.store && GifOS.store.allFiles, null, { timeout: this.cfg.timeoutMs });
-    await page.waitForSelector('.icon', { timeout: this.cfg.timeoutMs });
+    await page.waitForSelector('.icon', { state: 'attached', timeout: this.cfg.timeoutMs });   // the first icon may sit on a hidden Home Screen page or be a hidden folder
     return page;
   }
 
@@ -390,7 +390,7 @@ export class MeetingBotDriver {
       }
       throw new Error('Installing "' + slug + '" from the GifOS store at ' + this.cfg.gifosUrl + ' did not return to the desktop (still at ' + desk.url() + ').');
     });
-    await desk.waitForSelector('.icon', { timeout: this.cfg.timeoutMs });
+    await desk.waitForSelector('.icon', { state: 'attached', timeout: this.cfg.timeoutMs });
     // The store writes the file, then the desktop places its icon (a provider
     // app into Providers). Leaving the page earlier loses the icon.
     let fid = '';
