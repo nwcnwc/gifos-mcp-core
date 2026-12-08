@@ -101,7 +101,8 @@ test('rooms and links', () => {
   assert.equal(roomFromLink('https://gifos.app/run.html#v=Room42&av=3783bb03122c41d92d295bab&bc=1'), '', 'the old page-entry form names no room');
   assert.equal(roomFromLink('https://gifos.app/index.html'), '');
   assert.equal(roomFromLink('javascript:alert(1)#v=abc'), '');
-  assert.equal(roomFromLink('https://gifos.app/run.html#room=bad%20room'), '');
+  assert.equal(roomFromLink('https://gifos.app/run.html#room=two%20words'), 'two words', 'a room name may hold spaces (src/room-name.js)');
+  assert.equal(roomFromLink('https://gifos.app/run.html#room=bad%2Froom'), '', 'a "/" is never in a room name');
 });
 
 test('a restart puts live meetings back to scheduled', () => {

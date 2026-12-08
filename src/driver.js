@@ -27,15 +27,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // holds (subscriptions are always on in meetings since 0.9.26), and a pass that works in one meeting at a time then
 // moves to whichever meeting joined last: each bot's control meeting took the staff pass from the guarded room (seen
 // live 2026-11-23: both welcome bots lost their ticket two minutes after a restart). The plan is the browser's copy of
-// the credentials file (meet-subs CRED_KEY, WALLET_KEY): every frame of the bot's browser reads it through this gate.
-// A meeting session frame (meet-host srcdoc) reads it only once the host's 'join' has said the session is not Meeting
-// Bot's own (control false); until then, and for good after a control join, it reads nothing. Any other frame (the
-// desk, Meeting Bot's app frame) reads it as it is.
-export const PLAN_KEYS = ['gifos-sub-cred', 'gifos-pass-wallet'];
+// the credentials file and the page's record of every plan it holds (meet-subs CRED_KEY, WALLET_KEY, LEDGER_KEY): every
+// frame of the bot's browser reads them through this gate. A meeting session frame (meet-host srcdoc) reads them only
+// once the host's 'join' has said the session is not Meeting Bot's own (control false); until then, and for good after a
+// control join, it reads nothing and writes nothing there (a frame that read an empty record never saves it over the
+// bot's real one). Any other frame (the desk, Meeting Bot's app frame) reads and writes them as they are.
+// A page that keeps Meeting Bot's own sessions off the plan by itself (the host's join says control) needs no gate; this
+// one covers the pages before it: on them the control meeting took the plan's one place after the guarded room's hold
+// lapsed, and the guard's restarted seat then waited for good behind a question about moving the plan that nobody sees.
+export const PLAN_KEYS = ['gifos-sub-cred', 'gifos-pass-wallet', 'gifos-sub-ledger'];
 export const PLAN_GATE = '(function(){try{var session=location.href==="about:srcdoc",said=false,open=false;'
   + 'addEventListener("message",function(e){var d=e.data;if(!said&&e.source===parent&&e.source!==window&&d&&d.op==="join"){said=true;open=!d.control;}},true);'
-  + 'var keys=' + JSON.stringify(PLAN_KEYS) + ',g=Storage.prototype.getItem;'
-  + 'Storage.prototype.getItem=function(k){if(session&&!open&&keys.indexOf(k)>=0)return null;return g.call(this,k);};'
+  + 'var keys=' + JSON.stringify(PLAN_KEYS) + ',P=Storage.prototype,g=P.getItem,s=P.setItem,r=P.removeItem,shut=function(k){return session&&!open&&keys.indexOf(k)>=0;};'
+  + 'P.getItem=function(k){if(shut(k))return null;return g.call(this,k);};'
+  + 'P.setItem=function(k,v){if(shut(k))return;return s.call(this,k,v);};'
+  + 'P.removeItem=function(k){if(shut(k))return;return r.call(this,k);};'
   + '}catch(e){}})();';
 
 // The store listing for one app. Fails when app.json is missing (404) or names a different app, before any store page
