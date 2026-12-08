@@ -371,8 +371,8 @@ export class MeetingBotDriver {
       await desk.waitForFunction(() => !document.querySelector('#update'), null, { timeout: this.cfg.timeoutMs }).catch(() => {});
       return have;
     }
-    // 0.9.24+ returns to /versions/<ver>/ after an install; older builds return to index.html.
-    await desk.waitForURL(/index\.html|\/versions\/[^/]+\/(?:[?#]|$)/, { timeout: this.cfg.timeoutMs }).catch(async () => {
+    // 0.9.24+ returns to /versions/<ver>/ after an install (the site root / on the edge build); older builds to index.html.
+    await desk.waitForURL(/index\.html|\/versions\/[^/]+\/(?:[?#]|$)|^https?:\/\/[^/]+\/(?:[?#]|$)/, { timeout: this.cfg.timeoutMs }).catch(async () => {
       await this.shot(desk, 'store-stuck-' + slug + '.png');
       if (this.cfg.debug) {
         const why = await desk.evaluate(async (slug) => {
