@@ -23,7 +23,7 @@ function fakeCtx() {
     bot: {
       room: async (sid, op) => {
         if (gone.has(sid)) throw new Error('The bot is not in that meeting any more.');
-        if (op === 'guard.state') return { supported: true, seated: true, me: 'me', capture: { on: true, mine: true }, subscription: { held: true, via: 'pass' }, people: [], blur_all: null };
+        if (op === 'guard.state') return { supported: true, seated: true, me: 'me', capture: { on: true, mine: true }, subscription: { held: true }, people: [], blur_all: null };
         return {};
       },
     },
@@ -54,7 +54,7 @@ test('guard.rejoin (a pass that moved away): the guard leaves the room and joins
   ctx.depart = async (m) => { ctx.departed++; ctx.holdSeat(m.meeting_id, { state: 'ended', session_id: null }); };
   const room = ctx.bot.room;
   ctx.bot.room = async (sid, op, args) => {
-    if (op === 'guard.state' && lost) return { supported: true, seated: true, me: 'me', capture: { on: true, mine: true }, subscription: { held: false, via: null, pass: true, moved: 'moved' }, people: [], blur_all: null };
+    if (op === 'guard.state' && lost) return { supported: true, seated: true, me: 'me', capture: { on: true, mine: true }, subscription: { held: false, moved: 'moved' }, people: [], blur_all: null };
     return room(sid, op, args);
   };
   const g = new RoomGuard(ctx, normalizePolicy({ link: 'https://gifos.app/meet/welcome', credentials: new URL(import.meta.url).pathname, greet: false }, '/'));

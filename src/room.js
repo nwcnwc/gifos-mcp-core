@@ -14,7 +14,7 @@ export const ROOM_OPS = [
   'app.list', 'app.run', 'app.stop', 'app.state',
   'stage.get', 'stage.set', 'stage.grant',
   'host.signin', 'host.state',
-  'guard.state', 'guard.credentials', 'guard.capture', 'guard.password', 'guard.blur_all', 'guard.noblur',
+  'guard.state', 'guard.credentials', 'guard.capture', 'guard.password', 'guard.blur_all', 'guard.noblur', 'guard.retake',
 ];
 
 export const OLD_SITE = 'This GifOS site does not have that yet (it needs GifOS 0.9.26 or newer).';
@@ -166,10 +166,14 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
       case 'guard.state': {
         const doc = w.document;
         const d = has(g.debugDump) ? g.debugDump() : {};
-        const M = w.GifOS && w.GifOS.meetSubs;
+        // The page's rights face (GifOS 0.9.28.116+: GifOS.rights {install, in, retake}, permissions only); an older page
+        // has the purchase object GifOS.meetSubs instead, read here for held/moved only (never which credential).
+        const R = w.GifOS && w.GifOS.rights;
+        const face = !!(R && has(R.install) && has(R.in));
+        const M = !face && w.GifOS && w.GifOS.meetSubs;
         const mt = M && has(M.meeting) ? M.meeting() : null;
-        // What the seat may do: the signed line items held now (GifOS.rights(); label is display only). null: an older page.
-        const rights = w.GifOS && has(w.GifOS.rights) ? await w.GifOS.rights().catch(() => null) : null;
+        // What the seat may do: the signed line items held now (GifOS.rights()). null: an older page.
+        const rights = R && has(R) ? await R().catch(() => null) : null;
         const vis = (el) => !!(el && el.style.display !== 'none');
         const note = doc.getElementById('capnote'), cb = doc.getElementById('capbtn'), pwb = doc.getElementById('pwbtn'), ba = doc.getElementById('blurall');
         const capOn = vis(note);
@@ -187,24 +191,24 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
           catch (e) { hands = null; }
         }
         return { ok: true, v: {
-          supported: !!(note && cb && pwb && M && has(M.useFile)),
+          supported: !!(note && cb && pwb && (face || (M && has(M.useFile)))),
+          retake: !!(face && has(R.retake)),   // the page takes this meeting's right back itself (guard.retake)
           seated: !!(d.me && d.me.state === 3), participants: d.participants || 0, me: d.me ? d.me.peer : null,
           admin_room: has(g.hasAdmin) ? !!g.hasAdmin() : false, host: admin(),
           capture: { on: capOn, mine: capOn && !!pwb && !pwb.disabled, can_take: vis(cb) && !cb.disabled },
           password_set: has(g.roomPw) ? !!g.roomPw() : null,
           password_ok: has(g.roomPw) ? String(g.roomPw() || '') === String(a.want || '') : null,
           locked_out: (() => { const m = doc.getElementById('pw-modal'); return !!(m && m.style.display && m.style.display !== 'none' && m.dataset.mode === 'join'); })(),
-          // The meeting's ticket from a subscription (meeting()) or a pass such as the staff pass (passMeeting()).
+          // This meeting's right: {held, moved}, whatever credential carries it (src/guard.js never asks which).
           subscription: (() => {
+            if (face) { const rt = R.in(null); return rt ? { held: !!rt.held, moved: rt.moved || null } : null; }
             const pm = M && has(M.passMeeting) ? M.passMeeting() : null;
             if (!mt && !pm) return null;
-            const sh = !!(mt && mt.held), ph = !!(pm && pm.held);
-            // pass: a pass rides in this meeting, held or lost (src/guard.js retakes a moved pass with a fresh join).
-            return { held: sh || ph, via: sh ? 'sub' : ph ? 'pass' : null, pass: !!pm, moved: sh || ph ? null : ((pm && pm.moved) || (mt && mt.moved) || null),
-              tier: (mt && mt.tier) || (ph ? 'pass' : null), paid: !!(mt && mt.paid) || ph };
+            const held = !!(mt && mt.held) || !!(pm && pm.held);
+            return { held, moved: held ? null : ((pm && pm.moved) || (mt && mt.moved) || null) };
           })(),
           rights,
-          subs_on: !!(M && has(M.enabled) && M.enabled()),
+          subs_on: face || !!(M && has(M.enabled) && M.enabled()),
           blur_all: ba ? { offered: vis(ba), on: ba.classList.contains('on') } : null,
           // The room's clear right as this seat reads it (GifOS 0.9.28.34+), for guard.noblur: mode '' (none), 'stage' or
           // 'all'; level is what this seat sends (blurLevelFor('me'): 0 is clear); order: a host's blur order is on this
@@ -227,11 +231,19 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
       }
       // Load a subscription file (the GifOS credentials GIF) into the bot's browser, so its seat joins with that plan.
       case 'guard.credentials': {
-        const M = w.GifOS && w.GifOS.meetSubs;
-        if (!M || !has(M.useFile)) return { ok: false, error: oldSite };
+        const R = w.GifOS && w.GifOS.rights, M = w.GifOS && w.GifOS.meetSubs;
         const bytes = Uint8Array.from(w.atob(String(a.gif_b64 || '')), (c) => c.charCodeAt(0));
+        if (R && has(R.install)) { const st = await R.install(bytes); return { ok: true, v: { loaded: true, took: st && st.took ? st.took : null } }; }
+        if (!M || !has(M.useFile)) return { ok: false, error: oldSite };
         const st = await M.useFile(bytes);
         return { ok: true, v: { loaded: true, status: st && st.status ? st.status : null } };
+      }
+      // Take this meeting's right back with a fresh join of it (the page's own; any credential). -> {held, moved}
+      case 'guard.retake': {
+        const R = w.GifOS && w.GifOS.rights;
+        if (!R || !has(R.retake)) return { ok: false, error: oldSite };
+        const rt = await R.retake(null);
+        return { ok: true, v: rt ? { held: !!rt.held, moved: rt.moved || null } : null };
       }
       // "Make me host": the page's own button (shown to a staff-pass holder in an open room nobody holds).
       case 'guard.capture': {

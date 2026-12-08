@@ -19,13 +19,13 @@
 //               room's capture key, the same check that makes a second session of one pass admin; a room with a host,
 //               the host key). So an admin seat beside this one, while this one is admin too, holds the same key. A
 //               visitor who takes a sibling's name is a visitor. All siblings are the room's admin at once;
-//               the one that holds the subscription's meeting ticket is the LEAD (greets, answers chat). When
-//               the lead's seat is gone the next sibling takes the ticket back, rank 0 first.
-//               A PASS (the staff pass) keeps a ticket in every session of one room (the pay Worker's sameMeeting),
-//               so all siblings hold one: the lowest rank present leads, the others are co-admins until its seat goes.
-//               A pass whose ticket moved to another meeting comes back only with a fresh join of this one (the page
-//               never takes a moved pass back by itself; reloading the file does not either): the guard leaves and
-//               joins the room again (guard.rejoin), whatever its rank, so every sibling holds the ticket again.
+//               the one that holds the meeting's right (its ticket) is the LEAD (greets, answers chat). The page says
+//               only whether this seat holds the right and, if not, where it went (moved, full, ...): never which kind
+//               of credential carries it. Some credentials let every session of one room hold the right at once, some
+//               only one: the guard does not ask. Holding beside a sibling, the lowest rank leads. Without the right,
+//               rank 0 takes it back at once (one fresh join a minute, guard.retake: the page's own fresh join of
+//               this meeting; on an older page, leaving and joining the room again); a higher rank takes it back only
+//               when no sibling has been seen for a while, so two siblings never take one right from each other.
 //   voice       a Kokoro voice id (e.g. "af_heart", "bm_george"): the greeting is spoken aloud in that voice as well as
 //               sent to chat. Unset: chat only. The voice runs in this bot's process (GIFOS_TTS_ENGINE=none turns it off).
 //   picture     path of the bot's profile picture (GIF, PNG, JPEG, WebP, up to 256 KB), shown to the room like anyone's.
@@ -65,12 +65,13 @@ export const GREETING = 'Welcome, {names}! This is a GifOS public room: be kind.
 export const CLEAR_VIDEO_NOTE = 'Clear video is disabled.';
 const TICK_MS = 3000;
 const CAPTURE_EVERY_MS = 8000;
-const RELOAD_EVERY_MS = 30000;
+
 const GREET_EVERY_MS = 12000;   // an open room's chat is in slow mode: one line per 10 s
 // A newcomer is greeted once it has sat this long and is not an admin: a sibling sits down as a guest and is an admin
 // one guard tick (3 s) after it loads its credentials, plus one page beat (4 s) for its signed orders to reach the lead,
 // plus the lead's next tick (3 s). So a sibling is not greeted, whatever its name.
 const GREET_SETTLE_MS = 10000;
+const GREETED_TTL_MS = 6 * 3600 * 1000;   // the same name is not greeted again for this long
 const RANK_DELAY_MS = 60000;    // with nobody holding the room, rank N waits N x this before taking it
 const SIBLING_GONE_MS = 45000;  // the lead's seat gone this long (+20 s per rank): take the ticket back
 const RETAKE_EVERY_MS = 60000;  // a pass's moved ticket: one fresh join of the room per this long (a join takes ~15 s)
@@ -106,6 +107,7 @@ export function normalizePolicy(p, base) {
     greet: p.greet === false ? false : (greetCustom ? p.greet : (stage.stage ? STAGE_GREETING : defaultGreeting(p.blur_all !== false))),
     rank,
     handler: rel(p.handler),
+    chat_answers: p.chat_answers !== false,
     voice: typeof p.voice === 'string' && /^[a-z]{2}_[a-z0-9]+$/i.test(p.voice.trim()) ? p.voice.trim() : '',
     picture: rel(p.picture),
     name: typeof p.name === 'string' ? p.name.trim().slice(0, 40) : '',
@@ -119,7 +121,7 @@ export function normalizePolicy(p, base) {
 
 export function newMemory() {
   const never = -Infinity;   // no throttle has run yet, whatever the clock reads
-  return { credLoaded: false, capOffSince: 0, lastCapture: never, lastReload: never, lastRetake: never, siblingSeenAt: 0, pwWrongSince: 0, lastPwFix: never,
+  return { credLoaded: false, capOffSince: 0, lastCapture: never, lastRetake: never, siblingSeenAt: 0, pwWrongSince: 0, lastPwFix: never,
     role: 'starting', seen: null, queue: [], lastGreet: never, blurGap: false, signinAt: never,
     stageEmptySince: null, stageFullNoted: false, promoted: null, onStage: false, served: null,
     noBlurAt: never, noBlurTries: 0, noBlurGap: false };
@@ -138,16 +140,19 @@ export function plan(state, policy, mem, now) {
   const amAdmin = !!(state.host || (state.capture && state.capture.mine));
   const sibling = amAdmin && (state.people || []).some((p) => p.id !== state.me && p.admin === true);
   if (sibling) mem.siblingSeenAt = now;
-  const sub = state.subscription || {};
-  // A pass rides in this meeting (held, or lost to another meeting): its ticket is retaken by a fresh join, not a reload.
-  const viaPass = sub.via === 'pass' || (!sub.held && !!sub.pass);
+  const sub = state.subscription || {};   // {held, moved}: this meeting's right, whatever credential carries it
+  // Take the right back with a fresh join of this meeting: the page's guard.retake, or (an older page) leave and join.
   const retake = (why) => {
-    if (now - mem.lastRetake < RETAKE_EVERY_MS) return;
+    if (now - mem.lastRetake < RETAKE_EVERY_MS) return false;
     mem.lastRetake = now;
     out.events.push({ type: 'guard.retake', data: { why } });
-    act('guard.rejoin', {}, why);
+    act(state.retake ? 'guard.retake' : 'guard.rejoin', {}, why);
+    return true;
   };
-  const PASS_MOVED = 'the pass\'s ticket moved to another meeting; a pass comes back only with a fresh join: join the room again';
+  // gone: this seat's right went elsewhere (another meeting or seat, no place free, kept off this meeting...); a revoked
+  // right never comes back, so it is never asked for again
+  const gone = !sub.held && !!sub.moved && sub.moved !== 'revoked';
+  const MOVED = 'this meeting\'s right went to another meeting or seat; a fresh join of the room takes it back';
   const wantPw = policy.password || '';
   // The password: wrong means set when it should be none, or (state.password_ok false) not the value it should be.
   const pwWrong = wantPw ? state.password_ok === false : !!state.password_set;
@@ -182,8 +187,7 @@ export function plan(state, policy, mem, now) {
     if (!mem.credLoaded) {
       if (now - mem.capOffSince >= policy.rank * RANK_DELAY_MS) { mem.credLoaded = true; act('guard.credentials', {}, 'load the subscription to take the room'); }
     } else if (cap.can_take && now - mem.lastCapture > CAPTURE_EVERY_MS) { mem.lastCapture = now; act('guard.capture', {}, 'take charge of the meeting ("Make me host")'); }
-    else if (!sub.held && sub.moved === 'moved' && viaPass) retake(PASS_MOVED);
-    else if (!sub.held && sub.moved && !viaPass && now - mem.lastReload > RELOAD_EVERY_MS) { mem.lastReload = now; act('guard.credentials', {}, 'the subscription\'s ticket is ' + sub.moved + ': join this meeting with it again'); }
+    else if (gone) retake(MOVED);
     fixPassword('a public majority-rules meeting nobody holds had its password changed; anyone inside may set it');
     return out;
   }
@@ -194,34 +198,27 @@ export function plan(state, policy, mem, now) {
     setRole('held-by-other', 'another subscriber holds the room');
     return out;
   }
-  if (sub.held && sub.via === 'pass' && sibling && policy.rank > 0) {
-    // Every sibling holds the pass's ticket: the lower rank beside this one leads.
-    setRole('coadmin', 'holds the meeting by the shared pass; a sibling of lower rank leads');
+  if (sub.held && sibling && policy.rank > 0) {
+    // This seat holds the right and so does (or may) a sibling of lower rank: that one leads.
+    setRole('coadmin', 'holds the meeting\'s right; a sibling of lower rank leads');
     if (pwWrong && !mem.pwWrongSince) mem.pwWrongSince = now;
     else if (pwWrong && now - mem.pwWrongSince > 6000) fixPassword('the lead has not fixed the password');
     else if (!pwWrong) mem.pwWrongSince = 0;
     leadDuties(state, policy, mem, now, false, act, out);
   } else if (sub.held) {
-    setRole('lead', 'leads, holds the meeting ticket');
+    setRole('lead', 'leads, holds the meeting\'s right');
     fixPassword('the room password is not what the policy says');
     leadDuties(state, policy, mem, now, true, act, out);
-  } else if (viaPass) {
-    // Every sibling holds a pass's ticket in this room at once, so a seat without it lost it to another meeting (or is
-    // still joining): it takes it back with a fresh join while a sibling, if any, leads.
-    setRole('coadmin', 'holds the meeting by the shared pass; its ticket is ' + (sub.moved || 'not here yet'));
-    if (sub.moved === 'moved') retake(PASS_MOVED);
-    if (pwWrong && now - mem.pwWrongSince > 6000) fixPassword('the lead has not fixed the password');
-    else if (pwWrong && !mem.pwWrongSince) mem.pwWrongSince = now;
-    leadDuties(state, policy, mem, now, false, act, out);
   } else {
-    setRole('coadmin', 'holds the meeting by the shared key; a sibling holds the ticket');
+    setRole('coadmin', 'holds the meeting by the shared key; the meeting\'s right is ' + (sub.moved || 'with a sibling or not here yet'));
     if (pwWrong && now - mem.pwWrongSince > 6000) fixPassword('the lead has not fixed the password');
     else if (pwWrong && !mem.pwWrongSince) mem.pwWrongSince = now;
-    if (!sibling && now - (mem.siblingSeenAt || 0) > SIBLING_GONE_MS + policy.rank * 20000 && now - mem.lastReload > RELOAD_EVERY_MS) {
-      mem.lastReload = now;
-      out.events.push({ type: 'guard.takeover', data: { why: 'the lead\'s seat is gone' } });
-      act('guard.credentials', {}, 'take the subscription\'s ticket back: the lead is gone');
+    const leadGone = !sibling && now - (mem.siblingSeenAt || 0) > SIBLING_GONE_MS + policy.rank * 20000;
+    if (gone && policy.rank === 0) retake(MOVED);
+    else if (leadGone && (gone || !sub.held)) {
+      if (retake('the lead\'s seat is gone: take the meeting\'s right back')) out.events.push({ type: 'guard.takeover', data: { why: 'the lead\'s seat is gone' } });
     }
+    leadDuties(state, policy, mem, now, false, act, out);
   }
   noBlurDuty(state, policy, mem, now, act, out);
   return out;
@@ -287,8 +284,8 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   }
   const people = state.people || [];
   // Stage off: the lead greets, and a co-admin does not (it does not greet them later either).
-  // Stage on: the seat that is on the Stage greets, whether or not it is the lead.
-  const mayGreet = policy.stage ? !!(state.stage && state.stage.me_on) : lead;
+  // Stage on: the lead greets, and only while it is on the Stage (one greeter, so two bots never both welcome a person).
+  const mayGreet = policy.stage ? (lead && !!(state.stage && state.stage.me_on)) : lead;
   if (!mayGreet) { if (mem.seen) for (const p of people) mem.seen.add(p.id); mem.queue = []; return; }
   if (!mem.seen) { mem.seen = new Set(people.map((p) => p.id)); return; }   // who was here when this bot became the lead: not newcomers
   for (const p of people) {
@@ -298,13 +295,18 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   // Greet only who is still here and not an admin (a sibling, or the room's host).
   const guests = new Set(people.filter((p) => p.admin !== true).map((p) => p.id));
   mem.queue = mem.queue.filter((q) => !q.id || guests.has(q.id));
+  // One greeting per PERSON: a rejoin or an embed reload is a new seat id with the same name, and is not greeted again.
+  if (!mem.greeted) mem.greeted = new Map();
+  mem.queue = mem.queue.filter((q) => { const t = mem.greeted.get(nameKey(q.name)); return t === undefined || now - t >= GREETED_TTL_MS; });
   const due = mem.queue.filter((q) => now - q.at >= GREET_SETTLE_MS);
   if (policy.greet && due.length && now - mem.lastGreet >= GREET_EVERY_MS) {
     mem.lastGreet = now;
     mem.queue = mem.queue.filter((q) => now - q.at < GREET_SETTLE_MS);
     out.greet = due.map((q) => q.name);
+    for (const q of due) mem.greeted.set(nameKey(q.name), now);
   }
 }
+const nameKey = (n) => String(n || '').trim().toLowerCase();
 
 export function greetingText(template, names, bot) {
   const clean = names.map((n) => String(n || '').replace(/https?:\/\/\S+/gi, '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24) || 'friend');
@@ -364,7 +366,7 @@ export class RoomGuard {
       const { meeting } = await this.ctx.joinByLink(this.policy.link, this.policy.join_password, this.policy.topic || 'guard', undefined, { guard: true });
       this.meetingId = meeting.meeting_id; this.joinFails = 0;
       // A new seat starts over, but keeps the clock of its last fresh join for a moved pass (one a minute, never a storm).
-      this.mem = Object.assign(newMemory(), { role: 'waiting', lastRetake: this.mem.lastRetake });
+      this.mem = Object.assign(newMemory(), { role: 'waiting', lastRetake: this.mem.lastRetake, greeted: this.mem.greeted });
       this.note('guard.joined', { link: this.policy.link.replace(/[?#&]pw=[^&]*/, '') });
       // A handler needs the room's lines. With GIFOS_ALWAYS_TRANSCRIBE=0 the join starts no poll, so the handler and
       // the Stage's "thanks" never heard anyone (seen live 2026-11-24). Poll the lines the page already keeps (chat and
@@ -402,7 +404,7 @@ export class RoomGuard {
         let snap = null;
         try { snap = await this.ctx.bot.room(m.session_id, 'stage.get', {}); }
         catch (e) { this.note('guard.stage_failed', { text: String((e && e.message) || e).slice(0, 200) }); }
-        if (snap) { stageNow = stageView(st, snap, this.botName()); this.mem.names = stageNow.people.map((q) => q.name); st.stage = { me_on: stageNow.me_on }; }
+        if (snap) { stageNow = stageView(st, snap, this.botName()); this.mem.names = stageNow.people.map((q) => q.name); this.mem.stageIds = stageNow.on_stage.filter((q) => !q.bot).map((q) => q.id); st.stage = { me_on: stageNow.me_on }; }
         else st.stage = { me_on: false };
       }
       // A new live release on the site: reload now if it is this seat's turn (siteTurn), else keep the room meanwhile.
@@ -461,7 +463,7 @@ export class RoomGuard {
     catch (e) { this.note('guard.action', { op: 'guard.site_reload', why: 'leave', ok: false, error: String((e && e.message) || e).slice(0, 200) }); }
     await site.refresh(why).catch((e) => this.note('guard.action', { op: 'guard.site_reload', why: 'reload', ok: false, error: String((e && e.message) || e).slice(0, 200) }));
     this.meetingId = null; this.nextJoin = 0;
-    this.mem = Object.assign(newMemory(), { role: 'waiting', lastRetake: this.mem.lastRetake });
+    this.mem = Object.assign(newMemory(), { role: 'waiting', lastRetake: this.mem.lastRetake, greeted: this.mem.greeted });
   }
   // Leave the room and join it again at the next tick: a page start, the one way a GifOS page takes back a pass that
   // moved to another meeting. The new seat loads the credentials and proves its key again (plan() from 'waiting').
@@ -493,7 +495,7 @@ export class RoomGuard {
     await this.ctx.bot.interject(m.session_id, text);
   }
   // Every chat or spoken line from a person in this room reaches the handler, on the lead only (one answer per line).
-  // Stage on: only the bot that is on the Stage, and only the person it promoted. The join greeting is the other
+  // Stage on: the bot on the Stage answers the person it promoted; every other chat line goes to the lead (msg.open). The join greeting is the other
   // thing this bot says. a line with a seat id is matched by id; one without is matched by name only
   // while the name is unique in the room (shouldAnswer).
   hookLines() {
@@ -503,8 +505,14 @@ export class RoomGuard {
       if (!row || row.meeting_id !== this.meetingId || ours().has(row.speaker) || (row.kind !== 'chat' && row.kind !== 'speech')) return;
       const msg = { text: row.text, from: row.speaker, fromId: row.speaker_id || '', kind: row.kind, at: row.ts };
       if (this.policy.stage) {
-        if (!shouldAnswer(this.mem, msg)) return;
-        if (!noteLine(this.mem, msg, this.policy).answer) return;
+        if (shouldAnswer(this.mem, msg)) {
+          if (!noteLine(this.mem, msg, this.policy).answer) return;
+        } else if (this.mem.role === 'lead' && this.policy.chat_answers !== false && !this.onStageLine(msg)) {
+          // Anyone's chat (a seated guest, an embed viewer) goes to the LEAD alone, so one bot answers each line; the
+          // handler decides whether it reads as a question and enforces the per-person limits. A person on the Stage
+          // is answered by the bot that promoted them (above).
+          msg.open = true;
+        } else return;
       } else if (this.mem.role !== 'lead') return;
       const room = { meeting_id: this.meetingId, link: this.policy.link, sendChat: (t) => this.sendChat(String(t).slice(0, 2000)), say: (t) => this.say(String(t).slice(0, 2000)) };
       Promise.resolve().then(() => this.handler(msg, room))
@@ -512,6 +520,10 @@ export class RoomGuard {
     };
     const off = this.ctx.transcript.onLine(fn);
     this.unhook = typeof off === 'function' ? off : null;
+  }
+  onStageLine(msg) {
+    const ids = this.mem.stageIds || [];
+    return !!msg.fromId && ids.some((i) => String(i) === String(msg.fromId) || String(i).startsWith(String(msg.fromId)) || String(msg.fromId).startsWith(String(i)));
   }
   status() {
     const site = this.ctx.site;

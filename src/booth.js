@@ -266,7 +266,7 @@ export class Booth {
   // The broadcast PAGE is the broadcast (GifOS docs/links.md): /cast#room=&v= on gifos.app, cast.html#… on a local site.
   link() {
     const routed = /(^|\.)gifos\.app$/i.test(new URL(this.base()).hostname);
-    return this.base() + (routed ? '/cast' : '/cast.html') + '#room=' + this.room + '&v=' + this.verifier;
+    return this.base() + (routed ? '/cast' : '/cast.html') + '#room=' + encodeURIComponent(this.room) + '&v=' + this.verifier;
   }
   note(ev, data) {
     this.lastEvent = { t: new Date().toISOString(), ev, ...(data || {}) };
@@ -322,9 +322,17 @@ export class Booth {
     let had = ''; try { had = fs.readFileSync(shaFile, 'utf8').trim(); } catch (e) { had = ''; }
     if (had === sha) { this.note('credentials', { loaded: false, same_file: true }); return; }
     await this.page.goto(this.base() + '/run.html', { waitUntil: 'load' });
-    await this.page.waitForFunction(() => window.GifOS && GifOS.meetSubs && typeof GifOS.meetSubs.useFile === 'function', null, { timeout: 60000 })
+    // GifOS.rights.install (0.9.28.116+: the page says only what it took, never which purchase); an older page's
+    // GifOS.meetSubs.useFile.
+    await this.page.waitForFunction(() => window.GifOS && ((GifOS.rights && typeof GifOS.rights.install === 'function') || (GifOS.meetSubs && typeof GifOS.meetSubs.useFile === 'function')), null, { timeout: 60000 })
       .catch(() => { throw new Error('This GifOS site cannot take a credentials file.'); });
     const r = await this.page.evaluate(async (b64) => {
+      const R = GifOS.rights;
+      if (R && typeof R.install === 'function') {
+        const st = await R.install(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+        const took = st && st.took ? st.took : {};
+        return { loaded: true, added: Number.isInteger(took.passes) ? took.passes : null, in_use: null, passes: null, plan: !!took.plan };
+      }
       const M = GifOS.meetSubs;
       const st = await M.useFile(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
       let n = 0; try { n = (await M.passes()).length; } catch (e) { n = 0; }

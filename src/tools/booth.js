@@ -6,6 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { BoothPool } from '../booth.js';
 import { hostKey, roomFromLink, verifierFromLink } from '../links.js';
+import { roomName } from '../room-name.js';
 import { scrub } from '../voice/settings.js';
 
 const boothId = z.string().min(1).max(64).describe('The booth_id from open_booth (the broadcast room\'s name).');
@@ -27,7 +28,7 @@ export function registerBoothTools(server, ctx) {
     title: 'Open the host seat of a broadcast',
     description: 'Opens the host\'s own seat of a GifOS broadcast (the /cast page) in a headless browser on this computer and waits until it is the host with its relay up. Give room (a name, a-z 0-9 -) or link (a broadcast link …/cast#room=…&v=…), and host_password: the broadcast belongs to whoever knows that password (its verifier is in the link). A room name used here for the first time becomes a new hosted broadcast with that password. credentials is the path of a GifOS credentials GIF (a plan or pass), loaded into the booth\'s own browser profile once. The booth keeps its own profile on this computer, so the host key, the credentials and a gifos.tv listing survive a restart. It opens off air: play_video puts video on the Stage.',
     inputSchema: {
-      room: z.string().regex(/^[a-z0-9-]{1,64}$/).optional().describe('The broadcast room\'s name. Give room or link.'),
+      room: z.string().min(1).max(256).optional().describe('The broadcast room\'s name. Give room or link.'),
       link: z.string().url().max(2048).optional().describe('A broadcast link (…/cast#room=<room>&v=<verifier>).'),
       host_password: z.string().min(1).max(200).describe('The broadcast\'s host password. Used on this computer only, never returned or logged. Keep it in a secrets vault or other safe storage and read it from there into this argument.'),
       name: z.string().min(1).max(80).optional().describe('The name viewers see for the host (default Host).'),
@@ -37,8 +38,8 @@ export function registerBoothTools(server, ctx) {
     const hide = () => secrets().concat([host_password]);
     if (typeof ctx.holdSecret === 'function') ctx.holdSecret(host_password);
     try {
-      const r = room || (link ? roomFromLink(link) : '');
-      if (!r || !/^[a-z0-9-]{1,64}$/.test(r)) throw new Error('Give room (a-z, 0-9, -) or a broadcast link.');
+      const r = roomName(room || (link ? roomFromLink(link) : ''));
+      if (!r) throw new Error('Give room (1 to 64 characters, no / or &) or a broadcast link.');
       const key = await hostKey(r, host_password);
       if (link && verifierFromLink(link) && verifierFromLink(link) !== key.verifier) throw new Error('That host password is not the one this broadcast link was made with.');
       let credentialsB64 = '';

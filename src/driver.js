@@ -333,7 +333,7 @@ export class MeetingBotDriver {
     }
     await page.goto(this.cfg.gifosUrl + '/index.html', { waitUntil: 'domcontentloaded', timeout: this.cfg.timeoutMs });
     await page.waitForFunction(() => window.GifOS && GifOS.store && GifOS.store.allFiles, null, { timeout: this.cfg.timeoutMs });
-    await page.waitForSelector('.icon', { timeout: this.cfg.timeoutMs });
+    await page.waitForSelector('.icon', { state: 'attached', timeout: this.cfg.timeoutMs });   // the first icon may sit on a hidden Home Screen page or be a hidden folder
     return page;
   }
 
@@ -371,8 +371,8 @@ export class MeetingBotDriver {
       await desk.waitForFunction(() => !document.querySelector('#update'), null, { timeout: this.cfg.timeoutMs }).catch(() => {});
       return have;
     }
-    // 0.9.24+ returns to /versions/<ver>/ after an install; older builds return to index.html.
-    await desk.waitForURL(/index\.html|\/versions\/[^/]+\/(?:[?#]|$)/, { timeout: this.cfg.timeoutMs }).catch(async () => {
+    // 0.9.24+ returns to /versions/<ver>/ after an install (the site root / on the edge build); older builds to index.html.
+    await desk.waitForURL(/index\.html|\/versions\/[^/]+\/(?:[?#]|$)|^https?:\/\/[^/]+\/(?:[?#]|$)/, { timeout: this.cfg.timeoutMs }).catch(async () => {
       await this.shot(desk, 'store-stuck-' + slug + '.png');
       if (this.cfg.debug) {
         const why = await desk.evaluate(async (slug) => {
@@ -390,7 +390,7 @@ export class MeetingBotDriver {
       }
       throw new Error('Installing "' + slug + '" from the GifOS store at ' + this.cfg.gifosUrl + ' did not return to the desktop (still at ' + desk.url() + ').');
     });
-    await desk.waitForSelector('.icon', { timeout: this.cfg.timeoutMs });
+    await desk.waitForSelector('.icon', { state: 'attached', timeout: this.cfg.timeoutMs });
     // The store writes the file, then the desktop places its icon (a provider
     // app into Providers). Leaving the page earlier loses the icon.
     let fid = '';
