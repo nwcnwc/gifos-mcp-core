@@ -217,8 +217,7 @@ export function plan(state, policy, mem, now) {
     if (pwWrong && now - mem.pwWrongSince > 6000) fixPassword('the lead has not fixed the password');
     else if (pwWrong && !mem.pwWrongSince) mem.pwWrongSince = now;
     const leadGone = !sibling && now - Math.max(mem.siblingSeenAt || 0, mem.firstLookAt) > SIBLING_GONE_MS + policy.rank * 20000;
-    // Rank 0 leads when it is here: a sibling that holds the right yields to it (rank > 0 above), so it must really take it.
-    if (policy.rank === 0 && (gone || sibling)) retake(gone ? MOVED : 'rank 0 leads when it is here: take the meeting\'s right');
+    if (gone && policy.rank === 0) retake(MOVED);
     else if (leadGone && (gone || !sub.held)) {
       if (retake('the lead\'s seat is gone: take the meeting\'s right back')) out.events.push({ type: 'guard.takeover', data: { why: 'the lead\'s seat is gone' } });
     }

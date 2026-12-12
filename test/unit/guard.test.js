@@ -453,24 +453,10 @@ const heldKey = (sub, people) => st({ retake: true, capture: { on: true, mine: t
 const SIB = [{ id: 'sib', name: 'Welcome Bot 2', admin: true }];
 const retakes = (r) => r.actions.filter((a) => a.op === 'guard.retake');
 
-test('pair: rank 0 joins a room held by its sibling without the right: one retake, then lead + coadmin', () => {
-  const a = pol({ rank: 0 }), b = pol({ rank: 1 }), ma = Object.assign(newMemory(), { credLoaded: true }), mb = Object.assign(newMemory(), { credLoaded: true });
-  let ra = plan(heldKey({ held: false, moved: null }, SIB), a, ma, 1000);
-  assert.equal(retakes(ra).length, 1, 'rank 0 takes the right though nothing is reported gone');
-  assert.equal(ra.role, 'coadmin');
-  assert.equal(retakes(plan(heldKey({ held: false, moved: null }, SIB), a, ma, 5000)).length, 0, 'one retake a minute');
-  // after the take: A holds (and B holds too under a shared pass): A leads, B yields
-  ra = plan(heldKey({ held: true, moved: null }, SIB), a, ma, 8000);
-  const rb = plan(heldKey({ held: true, moved: null }, [{ id: 'a', admin: true }]), b, mb, 8000);
-  assert.deepEqual([ra.role, rb.role], ['lead', 'coadmin']);
-});
-
-test('pair: a credential that moves: the old holder is a plain coadmin and does not retake; rank 0 leads', () => {
-  const a = pol({ rank: 0 }), b = pol({ rank: 1 }), ma = Object.assign(newMemory(), { credLoaded: true }), mb = Object.assign(newMemory(), { credLoaded: true });
-  const MOVEDSUB = { held: false, moved: 'moved to another meeting or seat' };
-  const rb = plan(heldKey(MOVEDSUB, [{ id: 'a', admin: true }]), b, mb, 1000);
-  assert.equal(rb.role, 'coadmin'); assert.equal(retakes(rb).length, 0, 'rank 1 takes only when the lead is gone');
-  const ra = plan(heldKey(MOVEDSUB, SIB), a, ma, 1000);
+test('pair: a rank 0 guard that does not hold the right retakes only when it is reported gone (F1 withdrawn: dual lead in 8 of 8 rig runs)', () => {
+  const a = pol({ rank: 0 }), ma = Object.assign(newMemory(), { credLoaded: true });
+  assert.equal(retakes(plan(heldKey({ held: false, moved: null }, SIB), a, ma, 1000)).length, 0, 'a present sibling alone is not a reason: its admin flag is not reliable');
+  const ra = plan(heldKey({ held: false, moved: 'moved to another meeting or seat' }, SIB), a, ma, 2000);
   assert.equal(retakes(ra).length, 1); assert.match(retakes(ra)[0].why, /another meeting or seat/, 'the gone text when the right is reported moved');
 });
 
@@ -483,11 +469,9 @@ test('restart: rank 1 has not seen a sibling: no takeover before the gone window
   assert.equal(retakes(r).length, 1); assert.ok(r.events.some((e) => e.type === 'guard.takeover'));
 });
 
-test('restart: rank 0 retakes once when the sibling shows, and the limiter keeps it to one a minute', () => {
-  const a = pol({ rank: 0 }), m = Object.assign(newMemory(), { credLoaded: true }), none = heldKey({ held: false, moved: null }, []);
-  assert.equal(retakes(plan(none, a, m, 1000)).length, 0, 'no sibling seen yet, not gone: nothing');
-  const sib = heldKey({ held: false, moved: null }, SIB);
-  assert.equal(retakes(plan(sib, a, m, 4000)).length, 1);
-  for (let t = 7000; t < 60000; t += 3000) assert.equal(retakes(plan(sib, a, m, t)).length, 0);
-  assert.equal(retakes(plan(sib, a, m, 4000 + 60001)).length, 1, 'the next one a minute later');
+test('restart: rank 0 retakes once when the right is reported moved, and the limiter keeps it to one a minute', () => {
+  const a = pol({ rank: 0 }), m = Object.assign(newMemory(), { credLoaded: true }), gone = heldKey({ held: false, moved: 'moved to another meeting or seat' }, SIB);
+  assert.equal(retakes(plan(gone, a, m, 4000)).length, 1);
+  for (let t = 7000; t < 60000; t += 3000) assert.equal(retakes(plan(gone, a, m, t)).length, 0);
+  assert.equal(retakes(plan(gone, a, m, 4000 + 60001)).length, 1, 'the next one a minute later');
 });
