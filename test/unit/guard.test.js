@@ -113,9 +113,10 @@ test('a staff pass: every sibling holds a ticket; the lowest rank present leads,
   r = plan(pass([{ id: 'x', name: 'Old' }, { id: 'b', name: B2, admin: true }]), pol({ rank: 0 }), mA, 20000);
   assert.equal(r.role, 'lead');
   // The co-admin fixes a password only when the lead has not, after 6 s.
-  r = plan(pass([{ id: 'a', name: B1, admin: true }], { password_set: true }), pol({ rank: 1 }), mB, 21000);
+  const there = [{ id: 'x', name: 'Old' }, { id: 'n', name: 'Ned' }, { id: 'a', name: B1, admin: true }];
+  r = plan(pass(there, { password_set: true }), pol({ rank: 1 }), mB, 21000);
   assert.deepEqual(ops(r), []);
-  r = plan(pass([{ id: 'a', name: B1, admin: true }], { password_set: true }), pol({ rank: 1 }), mB, 28000);
+  r = plan(pass(there, { password_set: true }), pol({ rank: 1 }), mB, 28000);
   assert.deepEqual(ops(r), ['guard.password']);
   // A's seat goes: B leads at once, with no credentials reload, and does not greet people it already saw (Ned).
   r = plan(pass([{ id: 'x', name: 'Old' }, { id: 'n', name: 'Ned' }, { id: 'z', name: 'Zoe' }]), pol({ rank: 1 }), mB, 60000);
@@ -474,4 +475,41 @@ test('restart: rank 0 retakes once when the right is reported moved, and the lim
   assert.equal(retakes(plan(gone, a, m, 4000)).length, 1);
   for (let t = 7000; t < 60000; t += 3000) assert.equal(retakes(plan(gone, a, m, t)).length, 0);
   assert.equal(retakes(plan(gone, a, m, 4000 + 60001)).length, 1, 'the next one a minute later');
+});
+
+// LOST WELCOME: a person present in the room who no lead has greeted is owed a greeting. Being missing for one tick, or
+// arriving while this guard was not leading yet, must not turn "not greeted" into "seen".
+test('a queued newcomer missing from the roster for one tick is still greeted when they show again', () => {
+  const m = Object.assign(newMemory(), { credLoaded: true });
+  const held = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true }, people });
+  const old = { id: 'x', name: 'Old' };
+  plan(held([old]), pol(), m, 1000);
+  plan(held([old, { id: 'a', name: 'Ada' }, { id: 'd', name: 'Dee' }]), pol(), m, 20000);
+  plan(held([old, { id: 'a', name: 'Ada' }]), pol(), m, 23000);   // Dee is not on the roster this tick (a blip)
+  let r = plan(held([old, { id: 'a', name: 'Ada' }, { id: 'd', name: 'Dee' }]), pol(), m, 26000);
+  assert.equal(r.greet, null);
+  r = plan(held([old, { id: 'a', name: 'Ada' }, { id: 'd', name: 'Dee' }]), pol(), m, 31000);
+  assert.deepEqual(r.greet, ['Ada'], 'Dee came back 5 s ago');
+  r = plan(held([old, { id: 'a', name: 'Ada' }, { id: 'd', name: 'Dee' }]), pol(), m, 43000);
+  assert.deepEqual(r.greet, ['Dee'], 'Dee has sat 10 s since she came back, and slow mode allows a line');
+  r = plan(held([old, { id: 'a', name: 'Ada' }, { id: 'd2', name: 'dee' }]), pol(), m, 60000);
+  r = plan(held([old, { id: 'a', name: 'Ada' }, { id: 'd2', name: 'dee' }]), pol(), m, 80000);
+  assert.equal(r.greet, null, 'a re-seat with the same name is not greeted again');
+});
+
+test('a newcomer who sat down while this guard was not the lead is greeted when it leads, once; older arrivals are the old lead\'s', () => {
+  const m = Object.assign(newMemory(), { credLoaded: true });
+  const pass = (people) => st({ capture: { on: true, mine: true }, subscription: { held: true }, people });
+  const sib = { id: 's', name: B1, admin: true }, old = { id: 'x', name: 'Old' };
+  let r = plan(pass([old, sib]), pol({ rank: 1 }), m, 1000);
+  assert.equal(r.role, 'coadmin');
+  plan(pass([old, sib, { id: 'n', name: 'Ned' }]), pol({ rank: 1 }), m, 10000);        // greeted by the lead long ago
+  plan(pass([old, sib, { id: 'n', name: 'Ned' }, { id: 'z', name: 'Zoe' }]), pol({ rank: 1 }), m, 50000);   // sat down 5 s before the lead went
+  r = plan(pass([old, { id: 'n', name: 'Ned' }, { id: 'z', name: 'Zoe' }]), pol({ rank: 1 }), m, 55000);
+  assert.equal(r.role, 'lead');
+  assert.equal(r.greet, null, 'Zoe has not sat 10 s');
+  r = plan(pass([old, { id: 'n', name: 'Ned' }, { id: 'z', name: 'Zoe' }]), pol({ rank: 1 }), m, 61000);
+  assert.deepEqual(r.greet, ['Zoe']);
+  r = plan(pass([old, { id: 'n', name: 'Ned' }, { id: 'z', name: 'Zoe' }]), pol({ rank: 1 }), m, 90000);
+  assert.equal(r.greet, null);
 });

@@ -289,15 +289,22 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   // Stage off: the lead greets, and a co-admin does not (it does not greet them later either).
   // Stage on: the lead greets, and only while it is on the Stage (one greeter, so two bots never both welcome a person).
   const mayGreet = policy.stage ? (lead && !!(state.stage && state.stage.me_on)) : lead;
-  if (!mayGreet) { if (mem.seen) for (const p of people) mem.seen.add(p.id); mem.queue = []; return; }
-  if (!mem.seen) { mem.seen = new Set(people.map((p) => p.id)); return; }   // who was here when this bot became the lead: not newcomers
+  if (!mem.seen) { mem.seen = new Set(people.map((p) => p.id)); mem.greeting = mayGreet; return; }   // who was here when this bot first looked: not newcomers
+  // A person present whom no lead has greeted is owed a greeting. Every admin seat of the bot queues arrivals, the lead or not:
+  // one that sat down while this guard was not leading yet is greeted when it leads.
   for (const p of people) {
     if (p.id === state.me) continue;
     if (!mem.seen.has(p.id) && p.name) { mem.seen.add(p.id); mem.queue.push({ id: p.id, name: p.name, at: now }); }
   }
-  // Greet only who is still here and not an admin (a sibling, or the room's host).
+  // Greet only who is still here and not an admin (a sibling, or the room's host). Someone missing from the roster for a tick
+  // is forgotten as seen too, so they are a newcomer again when they show (their name still keeps them from a second greeting).
   const guests = new Set(people.filter((p) => p.admin !== true).map((p) => p.id));
-  mem.queue = mem.queue.filter((q) => !q.id || guests.has(q.id));
+  const here = new Set(people.map((p) => p.id));
+  mem.queue = mem.queue.filter((q) => { if (!q.id || guests.has(q.id)) return true; if (!here.has(q.id)) mem.seen.delete(q.id); return false; });
+  // Taking over the lead: a lead that was there greets within a settle plus a greeting round, so who has waited longer was greeted by it.
+  if (mayGreet && !mem.greeting) mem.queue = mem.queue.filter((q) => now - q.at < GREET_SETTLE_MS + GREET_EVERY_MS);
+  mem.greeting = mayGreet;
+  if (!mayGreet) return;
   // One greeting per PERSON: a rejoin or an embed reload is a new seat id with the same name, and is not greeted again.
   if (!mem.greeted) mem.greeted = new Map();
   mem.queue = mem.queue.filter((q) => { const t = mem.greeted.get(nameKey(q.name)); return t === undefined || now - t >= GREETED_TTL_MS; });
