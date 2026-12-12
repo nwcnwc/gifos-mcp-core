@@ -42,7 +42,7 @@ export class SwitchBotDriver {
   // Core only: a process whose meetings all run on the core never starts a browser just to be "ready".
   async ensureStarted() { return this.core.ensureStarted(); }
 
-  // Try the core first. Falls back to the browser when the core join throws (core mode off in the SDK, a site
+  // Try the core first. Falls back to the browser when the core join throws (a site
   // with no signed core, the SDK missing, a join timeout) or, for a guard join (opts.guard), when the core has no
   // room ops yet (CORE_ROOM_GAP from a host.state probe): the guard needs those, so a core seat it cannot drive
   // is left and the browser joins instead. Every fallback logs one line with the reason, no secrets.

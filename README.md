@@ -51,8 +51,7 @@ The servers drive the browser already on this computer: `GIFOS_CHROME` if set, e
 Microsoft Edge, else a Chromium that `npx playwright install chromium` installed earlier. They never download
 or install a browser. With none of these the server stops with a message saying what to install.
 
-`GIFOS_BOT_MODE=core` needs no browser (an older `@gifos-app/agent` that still keeps core mode opt-in refuses a core join unless `GIFOS_CORE_MODE=1` is set,
-and under `auto` that falls back to the browser). The bot (src/core-driver.js) runs each meeting on the meeting's own core,
+`GIFOS_BOT_MODE=core` needs no browser (`@gifos-app/agent` 0.8.x: core mode is per join, no switch; the pin is 0.8.1). The bot (src/core-driver.js) runs each meeting on the meeting's own core,
 through `@gifos-app/agent`, over WebRTC data channels; Node 22 or later. It reads people, chat and the
 captions people share, posts chat and raises a hand. It speaks when Kokoro is loaded in this process (the same
 engine the browser bot uses); camera, recording and room actions (the agenda, apps, the stage, host sign-in, a
@@ -63,7 +62,7 @@ files, start programs or read this server's environment (`@gifos-app/agent` docs
 
 `GIFOS_BOT_MODE=auto` (src/switch-driver.js) tries the core first and keeps the browser for later: a process
 whose meetings all join on the core never starts a browser. A join falls back to the browser when the core
-cannot do it (core mode off in the SDK, a site with no signed core, a join timeout). A guard (src/guard.js, which
+cannot do it (a site with no signed core, a join timeout). A guard (src/guard.js, which
 needs room ops) checks the core's `host.state` right after joining; a core with no room actions yet leaves that
 seat and joins with the browser instead, so a held room is never stuck on a path that cannot drive it.
 The `status` tool (or any `info()` caller) tags each live meeting `core` or `browser`.

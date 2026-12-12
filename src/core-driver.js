@@ -11,8 +11,8 @@ import path from 'node:path';
 import { ROOM_OPS } from './room.js';
 import { log } from './log.js';
 
-// The page's 'room' action (agenda, app, stage, host, guard.*) does not exist on any GifOS site yet (src/room.js is
-// the browser bot's own version, reached in its meeting frame). Until a site ships it every core room op is a gap.
+// The page's 'room' agent action (agenda, app, stage, host, guard.*: meeting.js AGENT_ROOM_OPS) is on every site from
+// 0.9.28.x on. An older site without it answers this gap on every core room op, and SwitchBotDriver then uses the browser.
 export const CORE_ROOM_GAP = "This GifOS site's core has no room actions yet; the browser Meeting Bot is needed for this.";
 // The core path speaks through the meeting's Node media plane with this process's Kokoro; no Kokoro here (GIFOS_TTS_ENGINE
 // off, or its weights failed to load) -> no voice. Chat still carries the words.
@@ -116,9 +116,8 @@ export class CoreBotDriver {
   async chat(id) { return this.session(id).chat.slice(); }
   async networkWarning() { return ''; }
   // agenda, app, stage, host, guard.* (src/room.js ROOM_OPS), as ONE action on the meeting's agent contract: the
-  // future page runs the same switch roomPageOp runs and answers the same { ok, v }/{ ok, error } shape. No site
-  // signs that action yet, so every call answers CORE_ROOM_GAP until one does (SwitchBotDriver reads this message
-  // to fall back to the browser bot).
+  // page runs the same switch roomPageOp runs and answers the same { ok, v }/{ ok, error } shape. A site without that
+  // action (an old one) answers CORE_ROOM_GAP (SwitchBotDriver reads this message to fall back to the browser bot).
   async room(id, op, args) {
     if (!ROOM_OPS.includes(op)) throw new Error('Unknown room op.');
     const s = this.session(id);
