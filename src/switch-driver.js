@@ -7,7 +7,6 @@
 // the session; nothing else needs to know which side a meeting landed on.
 import { log } from './log.js';
 import { scrub } from './voice/settings.js';
-import { CORE_ROOM_GAP } from './core-driver.js';
 
 const BROWSER_PREFIX = 'b:';
 const isBrowserId = (id) => String(id).startsWith(BROWSER_PREFIX);
@@ -42,29 +41,20 @@ export class SwitchBotDriver {
   // Core only: a process whose meetings all run on the core never starts a browser just to be "ready".
   async ensureStarted() { return this.core.ensureStarted(); }
 
-  // Try the core first. Falls back to the browser when the core join throws (a site
-  // with no signed core, the SDK missing, a join timeout) or, for a guard join (opts.guard), when the core has no
-  // room ops yet (CORE_ROOM_GAP from a host.state probe): the guard needs those, so a core seat it cannot drive
-  // is left and the browser joins instead. Every fallback logs one line with the reason, no secrets.
+  // Try the core first. The browser takes the join only when the core CANNOT run here: the join error's code is
+  // 'core-unavailable' (@gifos-app/agent src/errors.js: no signed core at the site, a signature refused, an old core,
+  // Node older than 22, a missing media module, a core that never started). Every other error is about the meeting
+  // (a password asked for, a full door, a time-out, the page left) and means the same on either path, so it goes to the
+  // caller unchanged, exactly as the browser driver's would; a guard then keeps knocking on the core (src/guard.js).
+  // The one fallback logs one line with the reason, no secrets.
   async join(link, password, opts) {
-    let id;
     try {
-      id = await this.core.join(link, password, opts);
+      return await this.core.join(link, password, opts);
     } catch (e) {
-      log('core join fell back to the browser bot: ' + scrub(String((e && e.message) || e), [password || '']));
+      if (!e || e.code !== 'core-unavailable') throw e;
+      log('core join fell back to the browser bot (core-unavailable): ' + scrub(String((e && e.message) || e), [password || '']));
       return this.joinBrowser(link, password, opts);
     }
-    if (opts && opts.guard) {
-      try {
-        await this.core.room(id, 'host.state', {});
-      } catch (e) {
-        if (String((e && e.message) || e) !== CORE_ROOM_GAP) throw e;
-        await this.core.leave(id).catch(() => {});
-        log('guard join fell back to the browser bot: the core has no room actions yet');
-        return this.joinBrowser(link, password, opts);
-      }
-    }
-    return id;
   }
 
   async joinBrowser(link, password, opts) {

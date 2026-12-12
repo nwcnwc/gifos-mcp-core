@@ -38,7 +38,9 @@ export function loadConfig(env = process.env) {
     // GIFOS_BOT_MODE=core: the Meeting Bot with no browser (src/core-driver.js): the meeting's own core in this process.
     // Text only (chat, the captions people share, people); voice, camera and recording need the browser bot.
     // auto (src/switch-driver.js): the core first, the browser only when a meeting's site cannot run the core path
-    // yet (no signed core, a room that needs room ops the core has no action for). Default stays browser.
+    // yet: the SDK's join error says code 'core-unavailable' (no signed core, a refused signature, an old core, Node < 22).
+    // Any other join error (a password, a full door) is the meeting's and reaches the caller as on the browser. Default
+    // stays browser; any value but core/auto (browser, unset, empty) is the browser bot.
     botMode: ['core', 'auto'].includes(String(env.GIFOS_BOT_MODE || '').trim()) ? String(env.GIFOS_BOT_MODE).trim() : 'browser',
     // The core bot runs only a core signed by GifOS (@gifos-app/agent docs/core-trust.md). GIFOS_CORE_KEYS (comma-separated
     // base64 Ed25519 public keys) trusts other keys in its place: the operator's own build and tests. No tool argument and

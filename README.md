@@ -51,7 +51,7 @@ The servers drive the browser already on this computer: `GIFOS_CHROME` if set, e
 Microsoft Edge, else a Chromium that `npx playwright install chromium` installed earlier. They never download
 or install a browser. With none of these the server stops with a message saying what to install.
 
-`GIFOS_BOT_MODE=core` needs no browser (`@gifos-app/agent` 0.8.x: core mode is per join, no switch; the pin is 0.8.1). The bot (src/core-driver.js) runs each meeting on the meeting's own core,
+`GIFOS_BOT_MODE=core` needs no browser (`@gifos-app/agent` 0.8.x: core mode is per join, no switch; the pin is 0.8.2 or later). The bot (src/core-driver.js) runs each meeting on the meeting's own core,
 through `@gifos-app/agent`, over WebRTC data channels; Node 22 or later. It reads people, chat and the
 captions people share, posts chat and raises a hand. It speaks when Kokoro is loaded in this process (the same
 engine the browser bot uses); camera, recording and room actions (the agenda, apps, the stage, host sign-in, a
@@ -61,10 +61,12 @@ files, start programs or read this server's environment (`@gifos-app/agent` docs
 (comma-separated base64 Ed25519 public keys) trusts your own signing key instead, for a core you built yourself.
 
 `GIFOS_BOT_MODE=auto` (src/switch-driver.js) tries the core first and keeps the browser for later: a process
-whose meetings all join on the core never starts a browser. A join falls back to the browser when the core
-cannot do it (a site with no signed core, a join timeout). A guard (src/guard.js, which
-needs room ops) checks the core's `host.state` right after joining; a core with no room actions yet leaves that
-seat and joins with the browser instead, so a held room is never stuck on a path that cannot drive it.
+whose meetings all join on the core never starts a browser. A join falls back to the browser only when the core
+cannot run here: the SDK's join error has `code: 'core-unavailable'` (a site with no signed core, a signature
+refused, an old core, Node older than 22, a missing media module; `@gifos-app/agent` README "Error codes"), and the
+log says so in one line. Every other error is about the meeting (a locked door's password, a full room, a time-out)
+and reaches the caller as it does on the browser bot: a guard (src/guard.js) tries the door again after its backoff,
+on the core, and takes the room once it opens. `GIFOS_BOT_MODE=browser` (or unset) never uses the core.
 The `status` tool (or any `info()` caller) tags each live meeting `core` or `browser`.
 
 ## Endpoints and downloads

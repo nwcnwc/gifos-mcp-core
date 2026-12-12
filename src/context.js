@@ -152,20 +152,16 @@ export function createContext({ cfg, meetings, bot, live, captions, botName, bot
     }
   }
 
-  // opts.guard: this join is a RoomGuard's (src/guard.js). It needs room ops (guard.state and the rest), which
-  // GIFOS_BOT_MODE=auto's SwitchBotDriver only knows the core can answer after it probes host.state; carried as a
-  // join option rather than a side channel, so it reaches whichever bot actually does the joining.
   async function enterOnce(m, password, job, opts) {
     await bot.ensureStarted();
     const roomPassword = password || schedule.passwordFor(m.room) || '';
     const lang = m.language || cfg.ccLang || 'auto';
-    const guard = !!(opts && opts.guard);
     let sessionId;
     if (typeof bot.setCaptionLanguage === 'function' && !bot.workers) {
       await bot.setCaptionLanguage(lang);
-      sessionId = await bot.join(plainLink(m.link, roomPassword), roomPassword, guard ? { guard: true } : undefined);
+      sessionId = await bot.join(plainLink(m.link, roomPassword), roomPassword);
     } else {
-      sessionId = await bot.join(plainLink(m.link, roomPassword), roomPassword, { language: lang, ...(guard ? { guard: true } : {}) });
+      sessionId = await bot.join(plainLink(m.link, roomPassword), roomPassword, { language: lang });
     }
     if (job.cancelled) {
       // Ended while the join was on its way. Leave the seat it just took.

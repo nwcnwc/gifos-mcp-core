@@ -7,14 +7,14 @@ import { Meeting, roomOf } from '@gifos-app/agent';
 import { CoreBotDriver } from '../../src/core-driver.js';
 import { SwitchBotDriver } from '../../src/switch-driver.js';
 
-// fail: the SDK's coreTransport throws this (core mode off, no signed core, the SDK missing, a join timeout...).
-// roomAction(args): the 'room' call's answer. Default: no site signs it yet, so every op is the CORE_ROOM_GAP.
+// fail: the SDK's coreTransport throws this ({ message, code } as the SDK's coded errors: src/errors.js).
+// roomAction(args): the 'room' call's answer. Default: the page has no such action.
 function fakeSdk(log, { fail, roomAction } = {}) {
   return {
     Meeting,
     roomOf,
     async coreTransport(url, cfg) {
-      if (fail) throw new Error(fail);
+      if (fail) throw Object.assign(new Error(fail.message || fail), fail.code ? { code: fail.code } : {});
       log.push(['transport', url, cfg.name, cfg.room, cfg.password]);
       let emit = null;
       return {
@@ -75,9 +75,9 @@ test('join: the core works -> the browser is never made', async () => {
   await sw.close();
 });
 
-test('join: the core throws (the SDK\'s core-off sentence) -> falls back to the browser, logging one line with no secrets', async () => {
+test('join: the core says core-unavailable -> falls back to the browser, logging one line with the reason and no secrets', async () => {
   const log = [];
-  const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk: fakeSdk(log, { fail: 'Core mode is off in this build of the agent SDK.' }) });
+  const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk: fakeSdk(log, { fail: { message: 'This site has no GifOS core for agents s3cr3t-pw.', code: 'core-unavailable' } }) });
   let made = 0;
   const browser = fakeBrowser(log);
   const sw = new SwitchBotDriver(core, () => { made++; return browser; });
@@ -85,35 +85,46 @@ test('join: the core throws (the SDK\'s core-off sentence) -> falls back to the 
   assert.equal(made, 1);
   assert.equal(id, 'b:local1');
   assert.equal(browser.joined, 1);
-  const fellBack = lines.filter((l) => l.includes('core join fell back to the browser bot'));
+  const fellBack = lines.filter((l) => l.includes('core join fell back to the browser bot (core-unavailable)'));
   assert.equal(fellBack.length, 1, 'exactly one log line');
   assert.ok(!lines.some((l) => l.includes('s3cr3t-pw')), 'the password never reaches the log');
 });
 
-test('join: a guard join probes the core for room ops; "No such action: room." leaves the core seat and joins the browser', async () => {
-  const log = [];
-  // Default fakeSdk: the 'room' action does not exist yet, as on every real site today.
-  const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk: fakeSdk(log) });
-  const browser = fakeBrowser(log);
-  const sw = new SwitchBotDriver(core, () => browser);
-  const id = await sw.join('https://gifos.app/meet/abc', '', { guard: true });
-  assert.equal(id, 'b:local1');
-  assert.equal(browser.joined, 1);
-  assert.equal(core.sessions.size, 0, 'the core seat was left, not kept alongside the browser one');
-  assert.ok(log.some((x) => x[0] === 'leave'), 'the core session was told to leave');
+test('join: a meeting-state error (password, full, timeout, left) goes to the caller unchanged; the browser is never made', async () => {
+  for (const code of ['password', 'full', 'timeout', 'left']) {
+    const log = [];
+    const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk: fakeSdk(log, { fail: { message: 'The room says ' + code + '.', code } }) });
+    let made = 0;
+    const sw = new SwitchBotDriver(core, () => { made++; return fakeBrowser(log); });
+    const { v: e, lines } = await withCapturedLog(() => sw.join('https://gifos.app/meet/abc', 'pw', { guard: true }).then(() => null, (err) => err));
+    assert.ok(e, code + ': the join rejected');
+    assert.equal(e.code, code);
+    assert.equal(e.message, 'The room says ' + code + '.');
+    assert.equal(made, 0, code + ': no browser driver was constructed');
+    assert.ok(!lines.some((l) => l.includes('fell back')), code + ': no fallback line');
+  }
 });
 
-test('join: a guard join whose core session answers room ops stays on the core', async () => {
+test('join: an error with no code is not a reason to use the browser (no message sniffing)', async () => {
   const log = [];
-  const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, {
-    sdk: fakeSdk(log, { roomAction: (args) => (args.op === 'host.state' ? { ok: true, v: { bot_is_host: true } } : { ok: false, error: 'Unknown room op.' }) }),
-  });
+  const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk: fakeSdk(log, { fail: 'This site has no GifOS core for agents.' }) });
   let made = 0;
   const sw = new SwitchBotDriver(core, () => { made++; return fakeBrowser(log); });
-  const id = await sw.join('https://gifos.app/meet/abc', '', { guard: true });
-  assert.equal(id, 'c1');
-  assert.equal(made, 0, 'the probe succeeded; no browser was needed');
-  assert.deepEqual(await sw.room(id, 'host.state', {}), { bot_is_host: true });
+  await assert.rejects(sw.join('https://gifos.app/meet/abc', ''), /no GifOS core for agents/);
+  assert.equal(made, 0);
+});
+
+test('join: the core driver\'s own errors carry codes (password asked, SDK missing)', async () => {
+  const log = [];
+  let ev = null;
+  const sdk = fakeSdk(log);
+  const real = sdk.coreTransport;
+  sdk.coreTransport = async (url, cfg) => { const t = await real(url, cfg); const call = t.call; t.call = async (name, args) => { if (name === 'state') { setImmediate(() => ev({ type: 'password', data: {} })); return { ok: true, state: { joined: false } }; } return call(name, args); }; const on = t.onEvent; t.onEvent = (fn) => { ev = fn; on(fn); }; return t; };
+  const core = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, { sdk });
+  await assert.rejects(core.join('https://gifos.app/meet/abc', ''), (e) => e.code === 'password');
+  const missing = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, {});
+  missing.sdk = () => Promise.reject(new Error('Cannot find package'));
+  await assert.rejects(missing.join('https://gifos.app/meet/abc', ''), (e) => e.code === 'core-unavailable');
 });
 
 test('routing: people, say and room go to the session\'s own side; info lists both sides with their mode', async () => {
@@ -131,7 +142,7 @@ test('routing: people, say and room go to the session\'s own side; info lists bo
   assert.ok(log.some((x) => x[0] === 'browser.say' && x[1] === 'local1' && x[2] === 'hi browser'), 'the browser session got its own, with the public prefix stripped');
 
   assert.deepEqual((await sw.people(browserId)).map((p) => p.name), ['Bea']);
-  await assert.rejects(sw.room(coreId, 'host.signin', {})); // the core has no room action yet: a real gap, still routed to the core
+  await assert.rejects(sw.room(coreId, 'host.signin', {}), /No such action: room/); // routed to the core, which answers the page's own error
   await sw.room(browserId, 'host.signin', { password: 'x' });
   assert.ok(log.some((x) => x[0] === 'browser.room' && x[1] === 'local1' && x[2] === 'host.signin'));
 

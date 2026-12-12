@@ -4,10 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Meeting, roomOf } from '@gifos-app/agent';
-import { CoreBotDriver, CORE_ROOM_GAP, CORE_VOICE_GAP } from '../../src/core-driver.js';
+import { CoreBotDriver, CORE_VOICE_GAP } from '../../src/core-driver.js';
 
 // roomAction(args) -> the 'room' call's answer ({ ok, v } or { ok:false, error }). Default: no site signs the
-// action yet (the real answer today), so every room() op is a CORE_ROOM_GAP until roomAction says otherwise.
+// action yet (the real answer today), so every room() op answers the page's own error until roomAction says otherwise.
 function fakeSdk(log, { roomAction } = {}) {
   return {
     Meeting,
@@ -46,7 +46,7 @@ test('core bot: join, people, chat, captions, leave, gaps', async () => {
   await bot.say(id, 'hello');
   await new Promise((r) => setImmediate(r));
   assert.deepEqual((await bot.chat(id)).map((l) => l.text), ['earlier', 'hello']);
-  await assert.rejects(bot.room(id, 'host.signin', {}), (e) => e.message === CORE_ROOM_GAP);
+  await assert.rejects(bot.room(id, 'host.signin', {}), /No such action: room/);
   await assert.rejects(bot.room(id, 'not.a.real.op', {}), /Unknown room op\./);
   assert.equal((await bot.info()).mode, 'core');
   assert.deepEqual(await bot.meetingState(id), { applied: true, result: { hand: false, mic: false, camera: false } });
@@ -55,7 +55,7 @@ test('core bot: join, people, chat, captions, leave, gaps', async () => {
   assert.ok(log.some((x) => x[0] === 'close'));
 });
 
-test('core bot: room() maps the "No such action: room." gap and passes a real answer\'s v through', async () => {
+test('core bot: room() passes the page error and a real answer\'s v through', async () => {
   const log = [];
   // A future page that signs the 'room' action: the same { ok, v } shape roomPageOp returns.
   const bot = new CoreBotDriver({ home: '/x' }, { name: 'Meeting notes' }, {

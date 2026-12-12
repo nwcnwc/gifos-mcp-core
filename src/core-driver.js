@@ -11,9 +11,6 @@ import path from 'node:path';
 import { ROOM_OPS } from './room.js';
 import { log } from './log.js';
 
-// The page's 'room' agent action (agenda, app, stage, host, guard.*: meeting.js AGENT_ROOM_OPS) is on every site from
-// 0.9.28.x on. An older site without it answers this gap on every core room op, and SwitchBotDriver then uses the browser.
-export const CORE_ROOM_GAP = "This GifOS site's core has no room actions yet; the browser Meeting Bot is needed for this.";
 // The core path speaks through the meeting's Node media plane with this process's Kokoro; no Kokoro here (GIFOS_TTS_ENGINE
 // off, or its weights failed to load) -> no voice. Chat still carries the words.
 export const CORE_VOICE_GAP = 'The bot has no voice here: this process has no Kokoro voice engine (GIFOS_TTS_ENGINE).';
@@ -49,7 +46,7 @@ export class CoreBotDriver {
   async ensureStarted() {
     if (this.state === 'ready') return;
     try { await this.sdk(); this.state = 'ready'; this.error = ''; }
-    catch (e) { this.state = 'error'; this.error = 'The agent SDK (@gifos-app/agent) is not installed: ' + String(e.message || e); throw new Error(this.error); }
+    catch (e) { this.state = 'error'; this.error = 'The agent SDK (@gifos-app/agent) is not installed: ' + String(e.message || e); throw Object.assign(new Error(this.error), { code: 'core-unavailable' }); }
   }
 
   async join(link, password) {
@@ -79,8 +76,8 @@ export class CoreBotDriver {
       for (;;) {
         const st = await meet.state().catch(() => null);
         if (st && st.joined) break;
-        if (s.passwordAsked) throw new Error('The room asks for a password.');
-        if (Date.now() - t0 > ms) throw new Error('The meeting did not seat the bot in ' + Math.round(ms / 1000) + ' s.');
+        if (s.passwordAsked) throw Object.assign(new Error('The room asks for a password.'), { code: 'password' });
+        if (Date.now() - t0 > ms) throw Object.assign(new Error('The meeting did not seat the bot in ' + Math.round(ms / 1000) + ' s.'), { code: 'timeout' });
         await new Promise((r) => setTimeout(r, 250));
       }
       // what the room already holds (lines said before the bot came are read as history the page keeps)
@@ -117,18 +114,11 @@ export class CoreBotDriver {
   async networkWarning() { return ''; }
   // agenda, app, stage, host, guard.* (src/room.js ROOM_OPS), as ONE action on the meeting's agent contract: the
   // page runs the same switch roomPageOp runs and answers the same { ok, v }/{ ok, error } shape. A site without that
-  // action (an old one) answers CORE_ROOM_GAP (SwitchBotDriver reads this message to fall back to the browser bot).
+  // action answers its own error (every live site has it: the relay floor forbids pages older than 0.9.28).
   async room(id, op, args) {
     if (!ROOM_OPS.includes(op)) throw new Error('Unknown room op.');
-    const s = this.session(id);
-    try {
-      const r = await s.meet.call('room', { op, args: args || {} });
-      return r.v;
-    } catch (e) {
-      const msg = String((e && e.message) || e);
-      if (/^No such action: room\.?$/.test(msg)) throw new Error(CORE_ROOM_GAP);
-      throw e;
-    }
+    const r = await this.session(id).meet.call('room', { op, args: args || {} });
+    return r.v;
   }
   // the browser bot's whenMethod shape: { applied, result } or { applied: false, gap }
   async raiseHand(id, on) { const r = await this.session(id).meet.hand(!!on); return { applied: true, result: { hand: !!(r && r.up) } }; }

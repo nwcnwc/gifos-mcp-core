@@ -38,7 +38,7 @@
     "kokoro-js": "1.2.1",
     "playwright": "1.61.1",
     "zod": "3.25.76",
-    "@gifos-app/agent": "0.8.1"
+    "@gifos-app/agent": ">=0.8.2"
   },
   "publishConfig": {
     "access": "public"
