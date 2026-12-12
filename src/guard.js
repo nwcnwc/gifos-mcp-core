@@ -121,7 +121,7 @@ export function normalizePolicy(p, base) {
 
 export function newMemory() {
   const never = -Infinity;   // no throttle has run yet, whatever the clock reads
-  return { credLoaded: false, capOffSince: 0, lastCapture: never, lastRetake: never, siblingSeenAt: 0, pwWrongSince: 0, lastPwFix: never,
+  return { credLoaded: false, capOffSince: 0, lastCapture: never, lastRetake: never, siblingSeenAt: 0, firstLookAt: 0, pwWrongSince: 0, lastPwFix: never,
     role: 'starting', seen: null, queue: [], lastGreet: never, blurGap: false, signinAt: never,
     stageEmptySince: null, stageFullNoted: false, promoted: null, onStage: false, served: null,
     noBlurAt: never, noBlurTries: 0, noBlurGap: false };
@@ -198,6 +198,9 @@ export function plan(state, policy, mem, now) {
     setRole('held-by-other', 'another subscriber holds the room');
     return out;
   }
+  // The first look at a room held by the shared key: a holder is presumed alive until the gone window has passed since then
+  // (a restarted guard has not seen its sibling yet, and must not call it gone). siblingSeenAt stays "really seen" for the status.
+  if (!mem.firstLookAt) mem.firstLookAt = now;
   if (sub.held && sibling && policy.rank > 0) {
     // This seat holds the right and so does (or may) a sibling of lower rank: that one leads.
     setRole('coadmin', 'holds the meeting\'s right; a sibling of lower rank leads');
@@ -213,8 +216,9 @@ export function plan(state, policy, mem, now) {
     setRole('coadmin', 'holds the meeting by the shared key; the meeting\'s right is ' + (sub.moved || 'with a sibling or not here yet'));
     if (pwWrong && now - mem.pwWrongSince > 6000) fixPassword('the lead has not fixed the password');
     else if (pwWrong && !mem.pwWrongSince) mem.pwWrongSince = now;
-    const leadGone = !sibling && now - (mem.siblingSeenAt || 0) > SIBLING_GONE_MS + policy.rank * 20000;
-    if (gone && policy.rank === 0) retake(MOVED);
+    const leadGone = !sibling && now - Math.max(mem.siblingSeenAt || 0, mem.firstLookAt) > SIBLING_GONE_MS + policy.rank * 20000;
+    // Rank 0 leads when it is here: a sibling that holds the right yields to it (rank > 0 above), so it must really take it.
+    if (policy.rank === 0 && (gone || sibling)) retake(gone ? MOVED : 'rank 0 leads when it is here: take the meeting\'s right');
     else if (leadGone && (gone || !sub.held)) {
       if (retake('the lead\'s seat is gone: take the meeting\'s right back')) out.events.push({ type: 'guard.takeover', data: { why: 'the lead\'s seat is gone' } });
     }
