@@ -604,3 +604,23 @@ test('page ops: guard.state reads who holds from the page hook holdsHere (signed
   assert.equal(r.v.people[1].holds, null, 'a proven admin whose statement does not say: unknown, the old law');
   assert.deepEqual(r.v.hold, { held: true, since: 77, exp: 99 });
 });
+
+// A LEAD HANDOFF UNDER THE PAIR LAW: the old lead greets an arrival within a settle plus one greeting round of its
+// sitting down, so the new lead owes a greeting to everyone who sat down later than that before the old lead was LAST
+// SEEN holding (not before now: the takeover itself takes a while, and nobody greeted meanwhile). Seen in the rig
+// 2026-12-13: a newcomer 15-25 s before the lead's crash, takeover 33 s later, never greeted.
+test('pair law: the new lead greets who sat down shortly before the old lead went, however long the takeover took; older arrivals were the old lead\'s', () => {
+  const b = pol({ rank: 1 }), m = mem0();
+  const old = { id: 'x', name: 'Old' }, ned = { id: 'n', name: 'Ned' }, zoe = { id: 'z', name: 'Zoe' }, holder = sibP(true, 500);
+  plan(pairSt(0, [old, holder]), b, m, 1000);
+  plan(pairSt(0, [old, holder, ned]), b, m, 10000);            // Ned: 50 s before the lead went: greeted by it
+  plan(pairSt(0, [old, holder, ned, zoe]), b, m, 45000);       // Zoe: 15 s before the lead went
+  plan(pairSt(0, [old, holder, ned, zoe]), b, m, 60000);       // the lead last seen holding
+  let r = plan(pairSt(0, [old, ned, zoe]), b, m, 63000);        // its seat is gone
+  for (let t = 66000; t <= 99000; t += 3000) r = plan(pairSt(0, [old, ned, zoe]), b, m, t);
+  assert.ok(m.lastRetake > 60000, 'it took the free right on the way');
+  r = plan(pairSt(100000, [old, ned, zoe]), b, m, 102000);     // holds now: 42 s after the old lead was last seen
+  assert.equal(r.role, 'lead');
+  assert.deepEqual(r.greet, ['Zoe'], 'Zoe is owed a greeting; Ned and Old were the old lead\'s');
+  assert.equal(plan(pairSt(100000, [old, ned, zoe]), b, m, 130000).greet, null, 'once');
+});

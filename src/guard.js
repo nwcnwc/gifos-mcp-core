@@ -353,7 +353,14 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   const here = new Set(people.map((p) => p.id));
   mem.queue = mem.queue.filter((q) => { if (!q.id || guests.has(q.id)) return true; if (!here.has(q.id)) mem.seen.delete(q.id); return false; });
   // Taking over the lead: a lead that was there greets within a settle plus a greeting round, so who has waited longer was greeted by it.
-  if (mayGreet && !mem.greeting) mem.queue = mem.queue.filter((q) => now - q.at < GREET_SETTLE_MS + GREET_EVERY_MS);
+  // Under the pair law the old lead was last SEEN holding at mem.holderSeenAt, and nobody greeted from then until now (the
+  // takeover takes a while): the window is counted from there, so who sat down shortly before the old lead went is not lost.
+  if (lead && !mem.wasLead) mem.leadFrom = mem.pair && mem.pair.known && mem.holderSeenAt ? Math.min(now, mem.holderSeenAt) : now;
+  mem.wasLead = lead;
+  if (mayGreet && !mem.greeting) {
+    const from = mem.leadFrom || now; mem.leadFrom = 0;
+    mem.queue = mem.queue.filter((q) => from - q.at < GREET_SETTLE_MS + GREET_EVERY_MS);
+  }
   mem.greeting = mayGreet;
   if (!mayGreet) return;
   // One greeting per PERSON: a rejoin or an embed reload is a new seat id with the same name, and is not greeted again.
