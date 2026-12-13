@@ -22,7 +22,13 @@
 //               the one that holds the meeting's right (its ticket) is the LEAD (greets, answers chat). The page says
 //               only whether this seat holds the right and, if not, where it went (moved, full, ...): never which kind
 //               of credential carries it. Some credentials let every session of one room hold the right at once, some
-//               only one: the guard does not ask. Holding beside a sibling, the lowest rank leads. Without the right,
+//               only one: the guard does not ask.
+//               THE PAIR LAW (a page that says who holds: each admin's signed statement names its hold, GifOS after
+//               0.9.28.122): the seat that holds LEADS, whatever its rank; a seat that does not hold never takes the
+//               right from a holder; when no admin seat holds, the lowest rank takes the free right first; two holds at
+//               once: the older one leads. So a restart, a crash or an update in any order leaves one lead, and a
+//               live lead is never taken over.
+//               An older page (nobody can see who holds): holding beside a sibling, the lowest rank leads. Without the right,
 //               rank 0 takes it back at once (one fresh join a minute, guard.retake: the page's own fresh join of
 //               this meeting; on an older page, leaving and joining the room again); a higher rank takes it back only
 //               when no sibling has been seen for a while, so two siblings never take one right from each other.
@@ -74,6 +80,14 @@ const GREET_SETTLE_MS = 10000;
 const GREETED_TTL_MS = 6 * 3600 * 1000;   // the same name is not greeted again for this long
 const RANK_DELAY_MS = 60000;    // with nobody holding the room, rank N waits N x this before taking it
 const SIBLING_GONE_MS = 45000;  // the lead's seat gone this long (+20 s per rank): take the ticket back
+// THE PAIR LAW (a page that says who holds: guard.state holds_known). A seat that does not hold takes the meeting's
+// right only when NO admin seat is seen holding it for this long, counted from its first look at the held room or from
+// the last holder it saw (+ HOLDER_RANK_MS per rank, so the lowest rank present takes a free right first and the next
+// one sees its signed statement before its own turn). A holder's statement rides the room's member list and is signed
+// again at once when its hold changes, so it is read within a few seconds; a holder that crashed is gone when the
+// mesh says its seat is gone. A take made in error costs no lead: the older hold keeps it (holdBefore).
+const HOLDER_GONE_MS = 15000;
+const HOLDER_RANK_MS = 20000;
 const RETAKE_EVERY_MS = 60000;  // a pass's moved ticket: one fresh join of the room per this long (a join takes ~15 s)
 const NOBLUR_EVERY_MS = 60000;   // one No blur pick a minute at most (a pick turns the camera on and back off)
 const NOBLUR_TRIES = 3;          // picks that did not clear this seat's picture before the guard says so and waits
@@ -121,7 +135,7 @@ export function normalizePolicy(p, base) {
 
 export function newMemory() {
   const never = -Infinity;   // no throttle has run yet, whatever the clock reads
-  return { credLoaded: false, capOffSince: 0, lastCapture: never, lastRetake: never, siblingSeenAt: 0, firstLookAt: 0, pwWrongSince: 0, lastPwFix: never,
+  return { credLoaded: false, capOffSince: 0, lastCapture: never, lastRetake: never, siblingSeenAt: 0, firstLookAt: 0, holderSeenAt: 0, pair: null, pwWrongSince: 0, lastPwFix: never,
     role: 'starting', seen: null, queue: [], lastGreet: never, blurGap: false, signinAt: never,
     stageEmptySince: null, stageFullNoted: false, promoted: null, onStage: false, served: null,
     noBlurAt: never, noBlurTries: 0, noBlurGap: false };
@@ -201,6 +215,35 @@ export function plan(state, policy, mem, now) {
   // The first look at a room held by the shared key: a holder is presumed alive until the gone window has passed since then
   // (a restarted guard has not seen its sibling yet, and must not call it gone). siblingSeenAt stays "really seen" for the status.
   if (!mem.firstLookAt) mem.firstLookAt = now;
+  // THE PAIR LAW: the page says, from each admin's signed statement, whether that seat holds the meeting's right.
+  const sibs = (state.people || []).filter((p) => p.id !== state.me && p.admin === true);
+  if (state.holds_known === true && sibs.every((p) => typeof p.holds === 'boolean')) {
+    const holders = sibs.filter((p) => p.holds === true);
+    if (holders.length) mem.holderSeenAt = now;
+    mem.pair = { known: true, holders: holders.length + (sub.held ? 1 : 0) };
+    const mine = { id: state.me, hold_since: state.hold && state.hold.since };
+    const older = sub.held ? holders.find((p) => holdBefore(p, mine)) : null;
+    const lead = !!sub.held && !older;
+    if (lead) {
+      setRole('lead', 'leads, holds the meeting\'s right');
+      fixPassword('the room password is not what the policy says');
+    } else {
+      setRole('coadmin', sub.held ? 'holds the meeting\'s right beside a sibling whose hold is older: that one leads'
+        : holders.length ? 'a sibling holds the meeting\'s right and leads' : 'no host seat is seen holding the meeting\'s right');
+      if (pwWrong && !mem.pwWrongSince) mem.pwWrongSince = now;
+      else if (pwWrong && now - mem.pwWrongSince > 6000) fixPassword('the lead has not fixed the password');
+      else if (!pwWrong) mem.pwWrongSince = 0;
+      // Nobody holds (the lead's seat is gone, or no sibling ever took it): take the free right, the lowest rank first.
+      if (!sub.held && !holders.length && sub.moved !== 'revoked'
+        && now - Math.max(mem.holderSeenAt || 0, mem.firstLookAt) > HOLDER_GONE_MS + policy.rank * HOLDER_RANK_MS) {
+        if (retake('no host seat holds the meeting\'s right: take it')) out.events.push({ type: 'guard.takeover', data: { why: 'no host seat holds the meeting\'s right' } });
+      }
+    }
+    leadDuties(state, policy, mem, now, lead, act, out);
+    noBlurDuty(state, policy, mem, now, act, out);
+    return out;
+  }
+  mem.pair = { known: false };
   if (sub.held && sibling && policy.rank > 0) {
     // This seat holds the right and so does (or may) a sibling of lower rank: that one leads.
     setRole('coadmin', 'holds the meeting\'s right; a sibling of lower rank leads');
@@ -225,6 +268,14 @@ export function plan(state, policy, mem, now) {
   }
   noBlurDuty(state, policy, mem, now, act, out);
   return out;
+}
+
+// Two seats hold the right at once (a credential that lets every session hold, or a take made in error): the older
+// hold leads, so the incumbent keeps the lead; an equal or unknown age falls to the seat id. Both seats read the same
+// signed numbers, so exactly one of them wins.
+function holdBefore(a, b) {
+  const sa = Number(a.hold_since) > 0 ? Number(a.hold_since) : Infinity, sb = Number(b.hold_since) > 0 ? Number(b.hold_since) : Infinity;
+  return sa !== sb ? sa < sb : String(a.id) < String(b.id);
 }
 
 // THE SITE MOVED to release `to` and this bot's page runs another: may this seat reload now? Pure, like plan().
@@ -433,7 +484,7 @@ export class RoomGuard {
       this.last = { at: new Date().toISOString(), role: p.role, participants: st && st.participants, capture: st && st.capture, password_set: st && st.password_set,
         password_ok: st && st.password_ok, subscription: st && st.subscription, blur_all: st && st.blur_all, clear: (st && st.clear) || null,
         // For a sibling's updater (gifos-meet-mcp scripts/self-update.sh): restart only while a sibling holds the room.
-        seated: !!(st && st.seated), sibling_seen_at: this.mem.siblingSeenAt ? new Date(this.mem.siblingSeenAt).toISOString() : null };
+        seated: !!(st && st.seated), pair: this.mem.pair || null, sibling_seen_at: this.mem.siblingSeenAt ? new Date(this.mem.siblingSeenAt).toISOString() : null };
       for (const e of p.events) this.note(e.type, e.data);
       for (const a of p.actions) {
         if (a.op === 'guard.rejoin') { await this.rejoin(m, a.why); return; }

@@ -190,7 +190,9 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
           try { for (const h of g.handQueue() || []) if (h && h.id != null) hands.set(String(h.id), typeof h.t === 'number' && h.t > 0 ? h.t : null); }
           catch (e) { hands = null; }
         }
-        return { ok: true, v: {
+        let holdsBy = null;
+        try { const h = has(g.holdsHere) ? g.holdsHere() : null; if (h && h.known === true && h.me && h.by) holdsBy = h; } catch (e) { holdsBy = null; }
+                return { ok: true, v: {
           supported: !!(note && cb && pwb && (face || (M && has(M.useFile)))),
           retake: !!(face && has(R.retake)),   // the page takes this meeting's right back itself (guard.retake)
           seated: !!(d.me && d.me.state === 3), participants: d.participants || 0, me: d.me ? d.me.peer : null,
@@ -208,6 +210,9 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
             return { held, moved: held ? null : ((pm && pm.moved) || (mt && mt.moved) || null) };
           })(),
           rights,
+          // WHO HOLDS (the pair law, src/guard.js): each admin's signed statement names its hold on the meeting's right.
+          // The page hook holdsHere() reads them; a page without it leaves holds_known off and the old law stands.
+          ...(holdsBy ? { holds_known: true, hold: { held: !!holdsBy.me.held, since: Number(holdsBy.me.since) || 0, exp: Number(holdsBy.me.exp) || 0 } } : {}),
           subs_on: face || !!(M && has(M.enabled) && M.enabled()),
           blur_all: ba ? { offered: vis(ba), on: ba.classList.contains('on') } : null,
           // The room's clear right as this seat reads it (GifOS 0.9.28.34+), for guard.noblur: mode '' (none), 'stage' or
@@ -225,6 +230,11 @@ export async function roomPageOp({ id, op, args, oldSite, waitMs }) {
           people: ids.map((pid) => {
             const row = { id: String(pid), name: (has(g.nameOf) ? g.nameOf(pid) : '') || '', admin: admins.has(String(pid)) };
             if (hands) row.hand = hands.has(String(pid)) ? hands.get(String(pid)) : null;
+            if (holdsBy) {
+              const me = d.me ? String(d.me.peer) : null, k = String(pid);
+              row.holds = k === me ? !!holdsBy.me.held : (row.admin ? (k in holdsBy.by ? holdsBy.by[k] : null) : false);
+              row.hold_since = row.holds === true ? Number(k === me ? holdsBy.me.since : (holdsBy.since || {})[k]) || 0 : 0;
+            }
             return row;
           }),
         } };

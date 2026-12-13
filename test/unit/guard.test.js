@@ -513,3 +513,94 @@ test('a newcomer who sat down while this guard was not the lead is greeted when 
   r = plan(pass([old, { id: 'n', name: 'Ned' }, { id: 'z', name: 'Zoe' }]), pol({ rank: 1 }), m, 90000);
   assert.equal(r.greet, null);
 });
+
+// THE PAIR LAW (GUARDPAIR, 2026-12-13). A page that says who holds (holds_known; people[].holds from each admin's signed
+// statement): the lead is the admin seat that holds the meeting's right; rank only orders who takes a FREE right.
+// Seen live 2026-12-13: the holder (rank 1) yielded to a rank 0 sibling that never held: two co-admins, nobody greeted.
+const pairSt = (hold, people, sub) => st({ retake: true, holds_known: true, capture: { on: true, mine: true, can_take: false },
+  subscription: sub || { held: !!hold, moved: null }, hold: hold ? { held: true, since: hold, exp: 9e9 } : { held: false, since: 0, exp: 0 }, people: people || [] });
+const sibP = (holds, since, id) => ({ id: id || 'sib', name: 'Welcome Bot 2', admin: true, holds, hold_since: since || 0 });
+const mem0 = () => Object.assign(newMemory(), { credLoaded: true });
+
+test('pair law: the holder leads whatever its rank; a sibling that does not hold never makes it yield (the live leaderless pair)', () => {
+  const b = pol({ rank: 1 }), m = mem0();
+  for (let t = 1000; t < 400000; t += 3000) {
+    const r = plan(pairSt(500, [sibP(false)]), b, m, t);
+    assert.equal(r.role, 'lead', 'rank 1 holds, its rank 0 sibling does not: rank 1 leads at ' + t);
+    assert.equal(retakes(r).length, 0);
+  }
+});
+
+test('pair law: a guard that does not hold stays co-admin beside a holder and never takes the right, rank 0 included (no steal), even when its own right reads moved', () => {
+  for (const rank of [0, 1]) for (const moved of [null, 'moved to another meeting or seat']) {
+    const a = pol({ rank }), m = mem0();
+    for (let t = 1000; t < 400000; t += 3000) {
+      const r = plan(pairSt(0, [sibP(true, 500)], { held: false, moved }), a, m, t);
+      assert.equal(r.role, 'coadmin'); assert.equal(retakes(r).length, 0, 'rank ' + rank + ' takes nothing from a live holder at ' + t);
+    }
+  }
+});
+
+test('pair law: nobody holds: rank 0 takes the free right after the holder-gone window, rank 1 one rank step later; one take a minute', () => {
+  const s = pairSt(0, [sibP(false)]);
+  const a = pol({ rank: 0 }), ma = mem0(), b = pol({ rank: 1 }), mb = mem0();
+  assert.equal(retakes(plan(s, a, ma, 100000)).length, 0, 'first look: a holder is presumed');
+  assert.equal(retakes(plan(s, a, ma, 100000 + 15000)).length, 0, 'inside the window');
+  const ra = plan(s, a, ma, 100000 + 15000 + 3000);
+  assert.equal(retakes(ra).length, 1, 'rank 0 takes'); assert.ok(ra.events.some((e) => e.type === 'guard.takeover'));
+  assert.equal(retakes(plan(s, a, ma, 100000 + 15000 + 6000)).length, 0, 'limiter');
+  assert.equal(retakes(plan(s, b, mb, 100000)).length, 0);
+  assert.equal(retakes(plan(s, b, mb, 100000 + 15000 + 3000)).length, 0, 'rank 1 still waits for rank 0');
+  assert.equal(retakes(plan(s, b, mb, 100000 + 15000 + 20000 + 3000)).length, 1, 'rank 1 takes when rank 0 did not');
+});
+
+test('pair law: the lead crashes (its seat leaves the admin list): the co-admin takes over after the window counted from the last holder seen', () => {
+  const b = pol({ rank: 1 }), m = mem0();
+  for (let t = 1000; t <= 200000; t += 3000) assert.equal(retakes(plan(pairSt(0, [sibP(true, 500)]), b, m, t)).length, 0);
+  const last = 199000 + 0;   // the last tick above
+  assert.equal(retakes(plan(pairSt(0, []), b, m, last + 3000)).length, 0, 'just gone');
+  const r = plan(pairSt(0, []), b, m, last + 15000 + 20000 + 4000);
+  assert.equal(retakes(r).length, 1, 'takes the right'); assert.equal(r.role, 'coadmin', 'leads only once it holds');
+  assert.equal(plan(pairSt(last + 40000, []), b, m, last + 45000).role, 'lead');
+});
+
+test('pair law: two seats hold at once: exactly one leads, the older hold (the incumbent); the same signed numbers decide on both sides; an equal age falls to the seat id', () => {
+  const lead = (me, mySince, sib) => plan(Object.assign(pairSt(mySince, [sib]), { me }), pol({ rank: me === 'k_a' ? 0 : 1 }), mem0(), 5000).role;
+  assert.equal(lead('k_a', 900, sibP(true, 500, 'k_b')), 'coadmin', 'rank 0 with the newer hold does not lead');
+  assert.equal(lead('k_b', 500, sibP(true, 900, 'k_a')), 'lead', 'the incumbent keeps the lead');
+  assert.equal(lead('k_a', 700, sibP(true, 700, 'k_b')), 'lead'); assert.equal(lead('k_b', 700, sibP(true, 700, 'k_a')), 'coadmin');
+});
+
+test('pair law: a restarted guard beside a live lead changes nothing in any order (restart of rank 0, of rank 1, of the holder)', () => {
+  // restarted non-holder, either rank: co-admin for good
+  for (const rank of [0, 1]) { const m = newMemory(); let r; for (let t = 0; t < 300000; t += 3000) r = plan(pairSt(0, [sibP(true, 100)]), pol({ rank }), m, t); assert.equal(r.role, 'coadmin'); assert.equal(m.lastRetake, -Infinity); }
+  // the holder restarted and came back not holding while its sibling took the free right meanwhile: it stays co-admin
+  const m = mem0(); assert.equal(plan(pairSt(0, [sibP(true, 300000)]), pol({ rank: 0 }), m, 310000).role, 'coadmin');
+});
+
+test('pair law: a sibling whose statement does not say (an older page) or a page without holds_known keeps the old law', () => {
+  const b = pol({ rank: 1 });
+  assert.equal(plan(pairSt(500, [sibP(null)]), b, mem0(), 1000).role, 'coadmin', 'unknown hold: the old yield');
+  const old = pairSt(500, [sibP(false)]); delete old.holds_known;
+  assert.equal(plan(old, b, mem0(), 1000).role, 'coadmin');
+});
+
+test('pair law: a revoked right is never asked for again', () => {
+  const m = mem0(); let n = 0;
+  for (let t = 0; t < 300000; t += 3000) n += retakes(plan(pairSt(0, [], { held: false, moved: 'revoked' }), pol({ rank: 0 }), m, t)).length;
+  assert.equal(n, 0);
+});
+
+test('page ops: guard.state reads who holds from the page hook holdsHere (signed statements); a page without it says nothing', async () => {
+  const fr = frame({ capOn: true, mine: true });
+  let r = await run(fr, 'guard.state', { want: '' });
+  assert.equal(r.v.holds_known, undefined, 'an older page: the old law'); assert.equal('holds' in r.v.people[0], false);
+  fr.doc.querySelectorAll()[0].contentWindow.__gifosVideo.holdsHere = () => ({ known: true, me: { held: false, since: 0, exp: 0 }, by: { p2: true }, since: { p2: 1234 } });
+  r = await run(fr, 'guard.state', { want: '' });
+  assert.equal(r.v.holds_known, true); assert.deepEqual(r.v.hold, { held: false, since: 0, exp: 0 });
+  assert.deepEqual(r.v.people.map((p) => [p.id, p.holds, p.hold_since]), [['p1', false, 0], ['p2', true, 1234], ['p3', false, 0]]);
+  fr.doc.querySelectorAll()[0].contentWindow.__gifosVideo.holdsHere = () => ({ known: true, me: { held: true, since: 77, exp: 99 }, by: {}, since: {} });
+  r = await run(fr, 'guard.state', { want: '' });
+  assert.equal(r.v.people[1].holds, null, 'a proven admin whose statement does not say: unknown, the old law');
+  assert.deepEqual(r.v.hold, { held: true, since: 77, exp: 99 });
+});
