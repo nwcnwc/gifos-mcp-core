@@ -340,7 +340,14 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   // Stage off: the lead greets, and a co-admin does not (it does not greet them later either).
   // Stage on: the lead greets, and only while it is on the Stage (one greeter, so two bots never both welcome a person).
   const mayGreet = policy.stage ? (lead && !!(state.stage && state.stage.me_on)) : lead;
-  if (!mem.seen) { mem.seen = new Set(people.map((p) => p.id)); mem.greeting = mayGreet; return; }   // who was here when this bot first looked: not newcomers
+  // Who was here when this bot first looked: not newcomers. A guard that first looks as a co-admin under the pair law cannot
+  // know whom the lead has greeted: they wait in its queue as of this look, and are owed a greeting only if the lead is
+  // last seen within its own greeting bound of it (the window below); a lead that stays greets them itself.
+  if (!mem.seen) {
+    mem.seen = new Set(people.map((p) => p.id)); mem.greeting = mayGreet;
+    if (!lead && mem.pair && mem.pair.known) for (const p of people) if (p.id !== state.me && p.admin !== true && p.name) mem.queue.push({ id: p.id, name: p.name, at: now });
+    return;
+  }
   // A person present whom no lead has greeted is owed a greeting. Every admin seat of the bot queues arrivals, the lead or not:
   // one that sat down while this guard was not leading yet is greeted when it leads.
   for (const p of people) {

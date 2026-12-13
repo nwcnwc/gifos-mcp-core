@@ -624,3 +624,22 @@ test('pair law: the new lead greets who sat down shortly before the old lead wen
   assert.deepEqual(r.greet, ['Zoe'], 'Zoe is owed a greeting; Ned and Old were the old lead\'s');
   assert.equal(plan(pairSt(100000, [old, ned, zoe]), b, m, 130000).greet, null, 'once');
 });
+
+// Seen in the rig 2026-12-13 (2 of 2): a newcomer sat down, the co-admin sibling started 12 s later (its first look: the
+// newcomer already there), the lead crashed before greeting. A guard that first looks as a co-admin cannot know who the
+// lead has greeted, so the people it finds wait in its queue like arrivals of that moment: owed a greeting only if the
+// lead goes within the lead's own greeting bound of that look.
+test('pair law: who was already there at a co-admin\'s first look is greeted by it only when the lead went right after that look; never when it leads later', () => {
+  const run = (leadSeenUntil) => {
+    const b = pol({ rank: 0 }), m = mem0(), old = { id: 'x', name: 'Old' }, n0 = { id: 'n', name: 'Ned' }, holder = sibP(true, 500);
+    for (let t = 100000; t <= leadSeenUntil; t += 3000) plan(pairSt(0, [old, n0, holder]), b, m, t);
+    let r = null, t = leadSeenUntil + 3000;
+    for (; t < leadSeenUntil + 21000; t += 3000) r = plan(pairSt(0, [old, n0]), b, m, t);
+    assert.ok(m.lastRetake > 0, 'took the free right');
+    const out = [];
+    for (let k = 0; k < 12; k++, t += 3000) { r = plan(pairSt(t, [old, n0]), b, m, t); assert.equal(r.role, 'lead'); if (r.greet) out.push(...r.greet); }
+    return out.sort();
+  };
+  assert.deepEqual(run(100000 + 15000), ['Ned', 'Old'], 'the lead went 15 s after this guard\'s first look: it may not have greeted them');
+  assert.deepEqual(run(100000 + 60000), [], 'the lead stayed a minute: they were its to greet');
+});
