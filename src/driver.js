@@ -6,6 +6,7 @@
 // One browser profile under GIFOS_MCP_HOME/profile-bot: a GifOS desktop with
 // Meeting Bot and a speech-to-text provider app installed from the GifOS app
 // store. Meeting Bot runs in RUN mode in one tab.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -36,6 +37,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // one covers the pages before it: on them the control meeting took the plan's one place after the guarded room's hold
 // lapsed, and the guard's restarted seat then waited for good behind a question about moving the plan that nobody sees.
 export const PLAN_KEYS = ['gifos-sub-cred', 'gifos-pass-wallet', 'gifos-sub-ledger'];
+// The bot's starting page settings, written ONCE per browser launch on its own desk page. Never in a meeting's session
+// frame (about:srcdoc, same origin): that frame starts after a join wrote its own caption language, and after
+// set_bot_profile changed or cleared the picture, and must not put the launch-time values back. The sessionStorage mark
+// (shared by the desk page and its same-origin frames) keeps a reload of the desk page from doing it either.
+export function storageInitScript(init, launchId) {
+  return '(function(){try{if(location.href==="about:srcdoc")return;var id=' + JSON.stringify(String(launchId)) +
+    ';if(sessionStorage.getItem("gifos_mcp_init")===id)return;var o=' + JSON.stringify(init) +
+    ';for(var k in o)localStorage.setItem(k,o[k]);sessionStorage.setItem("gifos_mcp_init",id);}catch(e){}})();';
+}
+
 export const PLAN_GATE = '(function(){try{var session=location.href==="about:srcdoc",said=false,open=false;'
   + 'addEventListener("message",function(e){var d=e.data;if(!said&&e.source===parent&&e.source!==window&&d&&d.op==="join"){said=true;open=!d.control;}},true);'
   + 'var keys=' + JSON.stringify(PLAN_KEYS) + ',P=Storage.prototype,g=P.getItem,s=P.setItem,r=P.removeItem,shut=function(k){return session&&!open&&keys.indexOf(k)>=0;};'
@@ -293,7 +304,7 @@ export class MeetingBotDriver {
         return packHostResult(await serveHost(this.hostServices(), String(role || ''), req));
       });
     }
-    await ctx.addInitScript({ content: 'try{var o=' + JSON.stringify(init) + ';for(var k in o)localStorage.setItem(k,o[k]);}catch(e){}' });
+    await ctx.addInitScript({ content: storageInitScript(init, crypto.randomBytes(6).toString('hex')) });
     await ctx.addInitScript({ content: PLAN_GATE });
     // GIFOS_MCP_PAY_URL (testing): the payment service a local GifOS stack serves (subscriptions, room capture);
     // the site's own default is the production one.
@@ -344,11 +355,11 @@ export class MeetingBotDriver {
   }
 
   installedFileId(desk, appId) {
-    return desk.evaluate(async (appId) => {
+    return withDeadline(desk.evaluate(async (appId) => {
       const files = await GifOS.store.allFiles();
       const f = files.find((x) => x.isApp && x.appId === appId);
       return f ? f.id : '';
-    }, appId);
+    }, appId), this.callMs(), 'the installed app');
   }
 
   // Installs (or updates) an app through the GifOS store page, the same
@@ -381,7 +392,7 @@ export class MeetingBotDriver {
     await desk.waitForURL(/index\.html|\/versions\/[^/]+\/(?:[?#]|$)|^https?:\/\/[^/]+\/(?:[?#]|$)/, { timeout: this.cfg.timeoutMs }).catch(async () => {
       await this.shot(desk, 'store-stuck-' + slug + '.png');
       if (this.cfg.debug) {
-        const why = await desk.evaluate(async (slug) => {
+        const why = await withDeadline(desk.evaluate(async (slug) => {
           const out = {};
           try {
             const app = await (await fetch('/apps/' + slug + '/app.json')).json();
@@ -391,7 +402,7 @@ export class MeetingBotDriver {
           } catch (e) { out.err = String(e).slice(0, 300); }
           try { const est = await navigator.storage.estimate(); out.quota = est.quota; out.usage = est.usage; } catch (e) { /* none */ }
           return out;
-        }, slug).catch((e) => ({ evalErr: String(e).slice(0, 200) }));
+        }, slug), this.readMs(), 'the store page').catch((e) => ({ evalErr: String(e).slice(0, 200) }));
         log('store stuck: ' + JSON.stringify(why));
       }
       throw new Error('Installing "' + slug + '" from the GifOS store at ' + this.cfg.gifosUrl + ' did not return to the desktop (still at ' + desk.url() + ').');
@@ -412,10 +423,10 @@ export class MeetingBotDriver {
   // The parent folder of the app's icon: null for the Home Screen, undefined
   // when no icon exists.
   placedParent(desk, fileId) {
-    return desk.evaluate(async (fileId) => {
+    return withDeadline(desk.evaluate(async (fileId) => {
       const it = (await GifOS.store.allItems()).find((i) => i.fileId === fileId);
       return it ? (it.parent || null) : undefined;
-    }, fileId);
+    }, fileId), this.callMs(), 'the app icon');
   }
 
   // Installs each provider the way Settings → AI models does, then assigns it.
@@ -441,7 +452,7 @@ export class MeetingBotDriver {
       throw new Error('The ' + appId + ' app is installed but not in the Providers folder of the bot desktop. Remove ' +
         this.cfg.home + '/profile-bot and restart to reinstall it.');
     }
-    await desk.evaluate(({ role, fileId, appId }) => {
+    await withDeadline(desk.evaluate(({ role, fileId, appId }) => {
       const row = { fileId, appId, name: appId };
       if (window.GifOS && GifOS.providers && typeof GifOS.providers.assign === 'function') {
         GifOS.providers.assign(role, row);
@@ -450,11 +461,11 @@ export class MeetingBotDriver {
       const cfg = JSON.parse(localStorage.getItem('gifos_ai_config') || '{}') || {};
       cfg[role] = { app: fileId, appId, appName: appId };
       localStorage.setItem('gifos_ai_config', JSON.stringify(cfg));
-    }, { role, fileId, appId });
+    }, { role, fileId, appId }), this.callMs(), 'a provider role');
   }
 
   async assignEndpoint(desk, role, endpoint) {
-    await desk.evaluate(({ role, endpoint }) => {
+    await withDeadline(desk.evaluate(({ role, endpoint }) => {
       const cfg = JSON.parse(localStorage.getItem('gifos_ai_config') || '{}') || {};
       const row = {};
       if (endpoint.url) row.url = endpoint.url;
@@ -463,7 +474,7 @@ export class MeetingBotDriver {
       if (endpoint.voice) row.voice = endpoint.voice;
       cfg[role] = row;
       localStorage.setItem('gifos_ai_config', JSON.stringify(cfg));
-    }, { role, endpoint });
+    }, { role, endpoint }), this.callMs(), 'a provider endpoint');
   }
 
   async openApp(ctx, fileId) {
@@ -479,7 +490,7 @@ export class MeetingBotDriver {
     const botUp = async () => {
       const h = await app.$('#appmount iframe').catch(() => null);
       const f = h && await h.contentFrame().catch(() => null);
-      return !!(f && await f.evaluate(() => !!(window.MeetingBot && window.MeetingBot.version >= 1)).catch(() => false));
+      return !!(f && await withDeadline(f.evaluate(() => !!(window.MeetingBot && window.MeetingBot.version >= 1)), this.readMs(), 'a version check').catch(() => false));
     };
     const seen = await sheetOrReady({ sheet: () => sheet.isVisible().catch(() => false), ready: botUp, timeoutMs: 8000 });
     if (seen === 'sheet') {
@@ -549,8 +560,8 @@ export class MeetingBotDriver {
   // RUN first listens ~5 s for a bot with the same name and password. A copy
   // of this server stopped seconds ago can still look alive: wait it out once.
   async startRun() {
-    const run = () => this.bot.frame.evaluate((c) => window.MeetingBot.start({ mode: 'run', name: c.name, password: c.password, override: c.override })
-      .then((s) => ({ ok: true, s }), (e) => ({ ok: false, error: String((e && e.message) || e) })), { ...this.creds, override: !!this.cfg.botSibling });
+    const run = () => this.page(this.bot.frame, (c) => window.MeetingBot.start({ mode: 'run', name: c.name, password: c.password, override: c.override })
+      .then((s) => ({ ok: true, s }), (e) => ({ ok: false, error: String((e && e.message) || e) })), { ...this.creds, override: !!this.cfg.botSibling }, this.callMs(), 'start');
     let r = await run();
     if (!r.ok && /already running/.test(r.error)) {
       log('another bot with these credentials looks alive; waiting 20 s and trying once more');
@@ -591,7 +602,7 @@ export class MeetingBotDriver {
   async setCaptionLanguage(lang) {
     await this.ensureStarted();
     const v = captionLang(lang);
-    await this.bot.app.evaluate((v) => { try { localStorage.setItem('gifos_cc_lang', v); } catch (e) {} }, v);
+    await this.page(this.bot.app, (v) => { try { localStorage.setItem('gifos_cc_lang', v); } catch (e) {} }, v, this.readMs(), 'the captions language');
     return v;
   }
 
@@ -605,13 +616,13 @@ export class MeetingBotDriver {
   // while it is in a meeting: once no meeting page is open, it is removed.
   async forgetHostKeys() {
     if (!this.bot || !this.bot.app) return;
-    await this.bot.app.evaluate(() => {
+    await this.page(this.bot.app, () => {
       if (document.querySelector('iframe[data-gifos-meet]')) return;
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
         if (k && k.indexOf('gifos_vadm_') === 0) localStorage.removeItem(k);
       }
-    }).catch(() => {});
+    }, undefined, this.readMs(), 'forget host keys').catch(() => {});
   }
 
   // The agenda, apps, Take Turns, the stage and host sign-in (src/room.js),
@@ -637,7 +648,7 @@ export class MeetingBotDriver {
     const appEl = sess ? await sess.$('#appmount iframe') : null;
     const appFrame = appEl ? await appEl.contentFrame() : null;
     if (!appFrame) return { ok: false, error: 'No app is running in this meeting. Start Take Turns with take_turns action start.' };
-    return withDeadline(appFrame.evaluate(turnsPageOp, { op, args }), this.callMs(), op);
+    return this.page(appFrame, turnsPageOp, { op, args }, this.callMs(), op);
   }
   async transcribe(sessionId, on) { await this.call('transcribe', sessionId, !!on); }
   async say(sessionId, text) { await this.call('say', sessionId, String(text)); }
@@ -648,7 +659,7 @@ export class MeetingBotDriver {
   // sees or hears the bot. Returns that banner's text, or ''.
   async networkWarning(sessionId) {
     if (!this.bot || !this.bot.app) return '';
-    return this.bot.app.evaluate((id) => {
+    return this.page(this.bot.app, (id) => {
       const re = /(network blocks the direct connections[^.]*\.?|outside your network cannot connect[^.]*\.?)/i;
       const frames = Array.from(document.querySelectorAll('iframe[data-gifos-meet]'));
       const f = frames.find((x) => x.getAttribute('data-gifos-meet') === String(id)) || (frames.length === 1 ? frames[0] : null);
@@ -663,7 +674,7 @@ export class MeetingBotDriver {
         }
       }
       return '';
-    }, sessionId).catch(() => '');
+    }, sessionId, this.readMs(), 'the network banner').catch(() => '');
   }
   async list() { return this.call('list'); }
   async transcript(sessionId) { return (await this.call('transcript', sessionId)).text || ''; }
@@ -675,7 +686,7 @@ export class MeetingBotDriver {
     if (this.chatMethod === false) return null;
     if (this.chatMethod !== true) {
       await this.ensureStarted();
-      this.chatMethod = await this.bot.frame.evaluate(() => typeof (window.MeetingBot && window.MeetingBot.chatFile) === 'function');
+      this.chatMethod = await this.page(this.bot.frame, () => typeof (window.MeetingBot && window.MeetingBot.chatFile) === 'function', undefined, this.readMs(), 'a method check');
       if (!this.chatMethod) return null;
     }
     const r = await this.call('chatFile', sessionId);
@@ -684,6 +695,10 @@ export class MeetingBotDriver {
 
   // The check passes no arguments, so a missing method never receives a payload.
   readMs() { return (this.cfg && this.cfg.readDeadlineMs) || READ_DEADLINE_MS; }
+  // ONE way into a page: every evaluate has a deadline, and a page that is gone marks the browser lost.
+  page(target, fn, arg, ms, what) {
+    return withDeadline(target.evaluate(fn, arg), ms, what).catch((e) => { throw this.dead(e); });
+  }
   callMs() { return (this.cfg && this.cfg.timeoutMs) || 120000; }
 
   async whenMethod(check, gap, invoke, ms) {
@@ -795,26 +810,27 @@ export class MeetingBotDriver {
     await this.ensureStarted();
     const frame = this.bot.frame;
     const key = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const head = await frame.evaluate(({ id, key }) => window.MeetingBot.recording(id).then((rec) => {
+    const self = this;
+    const head = await this.page(frame, ({ id, key }) => window.MeetingBot.recording(id).then((rec) => {
       (window.__mcpRec = window.__mcpRec || {})[key] = new Uint8Array(rec.bytes || new ArrayBuffer(0));
       return { ok: true, name: rec.name || '', mime: rec.mime || '', size: window.__mcpRec[key].length };
-    }, (e) => ({ ok: false, error: String((e && e.message) || e) })), { id: sessionId, key });
+    }, (e) => ({ ok: false, error: String((e && e.message) || e) })), { id: sessionId, key }, this.callMs(), 'the recording');
     if (!head.ok) throw new Error('Meeting Bot: ' + head.error);
     // Copy across in slices and append to disk, so a long meeting is never
     // one giant string in this process.
     const slices = (async function* () {
       try {
         for (let at = 0; at < head.size; at += RECORDING_SLICE) {
-          const b64 = await frame.evaluate(({ key, at, n }) => {
+          const b64 = await self.page(frame, ({ key, at, n }) => {
             const u8 = window.__mcpRec[key].subarray(at, at + n);
             let bin = '';
             for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
             return btoa(bin);
-          }, { key, at, n: RECORDING_SLICE });
+          }, { key, at, n: RECORDING_SLICE }, self.callMs(), 'a recording slice');
           yield Buffer.from(b64, 'base64');
         }
       } finally {
-        await frame.evaluate((key) => { if (window.__mcpRec) delete window.__mcpRec[key]; }, key).catch(() => {});
+        await self.page(frame, (key) => { if (window.__mcpRec) delete window.__mcpRec[key]; }, key, self.readMs(), 'recording cleanup').catch(() => {});
       }
     })();
     return writeRecording(opts.dir || path.join(this.cfg.home, 'recordings'), sessionId, head, slices, opts);
@@ -831,10 +847,10 @@ export class MeetingBotDriver {
       this.picture = picture;
       const desk = this.bot && this.bot.desk;
       if (desk && !desk.isClosed()) {
-        await desk.evaluate((rec) => {
+        await withDeadline(desk.evaluate((rec) => {
           if (window.GifOS && GifOS.store && GifOS.store.setAvatar) GifOS.store.setAvatar(rec);
           else if (rec) localStorage.setItem('gifos_avatar', JSON.stringify(rec)); else localStorage.removeItem('gifos_avatar');
-        }, picture || null).catch(() => {});
+        }, picture || null), this.readMs(), 'the picture').catch(() => {});
       }
     }
     if (name && name !== this.creds.name) {
@@ -852,7 +868,7 @@ export class MeetingBotDriver {
     if (this.error) out.error = this.error;
     if (this.state === 'ready') {
       try {
-        const st = await this.bot.frame.evaluate(() => window.MeetingBot.status());
+        const st = await this.page(this.bot.frame, () => window.MeetingBot.status(), undefined, this.readMs(), 'status');
         out.connected = !!st.connected;
         if (st.warning) out.warning = st.warning;
         out.bot_sessions = (st.meetings || []).map((m) => ({ session_id: m.id, transcribing: !!m.cc, people: m.people || [] }));
@@ -861,7 +877,7 @@ export class MeetingBotDriver {
       } catch (e) { out.error = String(e.message || e); }
       // GIFOS_MCP_DEBUG=1: what each meeting page says about its captions.
       if (this.cfg.debug) {
-        await this.bot.app.evaluate(async () => {
+        await withDeadline(this.bot.app.evaluate(async () => {
           for (const f of Array.from(document.querySelectorAll('iframe[data-gifos-meet]'))) {
             try {
               const g = f.contentWindow.__gifosVideo;
@@ -870,14 +886,14 @@ export class MeetingBotDriver {
               f.__mcpTurn = ts || paths ? { directPath: ts ? ts.directPath : null, links: ts ? ts.links : null, paths } : null;
             } catch (e) { f.__mcpTurn = { error: String(e).slice(0, 200) }; }
           }
-        }).catch(() => {});
-        out.debug_sessions = await this.bot.app.evaluate(() => Array.from(document.querySelectorAll('iframe[data-gifos-meet]')).map((f) => {
+        }), this.readMs(), 'debug').catch(() => {});
+        out.debug_sessions = await withDeadline(this.bot.app.evaluate(() => Array.from(document.querySelectorAll('iframe[data-gifos-meet]')).map((f) => {
           try {
             const g = f.contentWindow.__gifosVideo;
             return { id: f.getAttribute('data-gifos-meet'), captions: g && g.whisperForTest ? g.whisperForTest() : null,
               status: (f.contentDocument.querySelector('#status') || {}).textContent || '', turn: g ? f.__mcpTurn || null : null };
           } catch (e) { return { id: f.getAttribute('data-gifos-meet'), error: String(e) }; }
-        })).catch((e) => String(e));
+        })), this.readMs(), 'debug').catch((e) => String(e));
       }
     }
     return out;

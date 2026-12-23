@@ -267,3 +267,27 @@ test('a worker whose browser is lost refuses new calls and exits so the pool res
     assert.equal(exitCode, 1);
   } finally { process.exit = realExit; }
 });
+
+test('a wedged meeting page never hangs a call: every page call has a deadline (banner, caption language, status, chat check)', async () => {
+  const d = new MeetingBotDriver({ home: os.tmpdir(), readDeadlineMs: 100, timeoutMs: 200 }, { name: 'b', password: 'p' });
+  const never = { evaluate: () => new Promise(() => {}), isDetached: () => false, isClosed: () => false };
+  d.bot = { app: never, frame: never, desk: never };
+  d.state = 'ready';
+  d.alive = () => true;
+  const within = (p, ms) => Promise.race([p.then((v) => ({ v }), (e) => ({ e })), new Promise((r) => setTimeout(() => r('hung'), ms))]);
+  assert.deepEqual(await within(d.networkWarning('s1'), 2000), { v: '' }, 'the banner read gives up and reads as no banner');
+  const lang = await within(d.setCaptionLanguage('ru'), 2000);
+  assert.notEqual(lang, 'hung'); assert.equal(lang.e.code, 'PAGE_TIMEOUT');
+  const chat = await within(d.chat('s1'), 2000);
+  assert.notEqual(chat, 'hung'); assert.equal(chat.e.code, 'PAGE_TIMEOUT');
+  const info = await within(d.info(), 2000);
+  assert.notEqual(info, 'hung'); assert.match(info.v.error, /did not answer/);
+});
+
+test('no page call in the driver goes without a deadline', () => {
+  const src = fs.readFileSync(new URL('../../src/driver.js', import.meta.url), 'utf8').split('\n');
+  const bare = src.map((l, i) => [i + 1, l]).filter(([, l]) => /\.evaluate\(/.test(l)
+    && !/withDeadline\(|this\.page\(|self\.page\(|target\.evaluate\(/.test(l)
+    && !/^\s*\(\) => this\.bot\.frame\.evaluate\(/.test(l));   // whenMethod's invoke: its caller puts the deadline on it
+  assert.deepEqual(bare, [], 'bare evaluate calls: ' + bare.map(([n]) => n).join(', '));
+});
