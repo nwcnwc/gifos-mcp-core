@@ -219,7 +219,24 @@ export function createContext({ cfg, meetings, bot, live, captions, botName, bot
   // A join by hand waits out the clock's wait on a room that crashed the
   // bot, and a crash it finds starts that wait, so asking again at once does
   // not take down the workers (and every meeting on them) a second time.
+  // THE MEETING CAP for every join by hand (start_meeting, join_meeting): the clock keeps its own for scheduled joins
+  // and reseats. A meeting that is live already, or whose join is on its way, does not count against itself.
+  function refuseAtCapacity(topic, link) {
+    const live = meetings.all().filter((row) => row.state === 'live');
+    if (live.length < cfg.maxMeetings) return;
+    emit({
+      type: 'capacity.reached',
+      data: {
+        when: 'live', at: new Date().toISOString(), cap: cfg.maxMeetings, near: cfg.capacityNear, seated: live.length,
+        affected: live.map((row) => ({ meeting_id: row.meeting_id, topic: row.topic, phase: 'live' })),
+        waiting: [{ topic: topic || '', link, phase: 'refused' }],
+      },
+    });
+    throw new Error('The meeting bot is at capacity.');
+  }
+
   async function enterByHand(m, password, opts) {
+    if (m.state !== 'live' && !entering.has(m.meeting_id)) refuseAtCapacity(m.topic, m.link);
     const left = clock.crashLeft(m.room, Date.now());
     if (left) throw new Error('The room crashed the bot; it can be tried again in ' + Math.ceil(left / 60000) + ' min.');
     try {
@@ -410,18 +427,7 @@ export function createContext({ cfg, meetings, bot, live, captions, botName, bot
       }
       return { meeting: meetings.get(m.meeting_id), note: 'Already in this room.' };
     }
-    const liveCount = meetings.all().filter((row) => row.state === 'live').length;
-    if (liveCount >= cfg.maxMeetings) {
-      emit({
-        type: 'capacity.reached',
-        data: {
-          when: 'live', at: new Date().toISOString(), cap: cfg.maxMeetings, near: cfg.capacityNear, seated: liveCount,
-          affected: meetings.all().filter((row) => row.state === 'live').map((row) => ({ meeting_id: row.meeting_id, topic: row.topic, phase: 'live' })),
-          waiting: [{ topic: topic || '', link: clean, phase: 'refused' }],
-        },
-      });
-      throw new Error('The meeting bot is at capacity.');
-    }
+    refuseAtCapacity(topic, clean);   // before a meeting row is made for a join that cannot happen
     if (!m) m = meetings.add({ topic: topic || '', room, link: clean });
     else if (m.link !== clean) meetings.update(m.meeting_id, { link: clean, topic: topic || m.topic });
     // A new join with none given is transcribe only, not a past meeting's.

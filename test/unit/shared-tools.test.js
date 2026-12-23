@@ -200,3 +200,19 @@ test('guard_room mode admin: needs host_password, unless the product keeps the r
   assert.equal(r.content[0].text.includes('kept-host-pw-9'), false);
   await call('stop_guard', { link });
 });
+
+test('the meeting cap holds for every join by hand (start_meeting\'s path too), not only a join by link', async () => {
+  const h = tmpHome('gifos-mcp-core-cap-');
+  try {
+    const cfg = loadConfig({ GIFOS_MCP_HOME: h, GIFOS_URL: 'http://127.0.0.1:19510/', GIFOS_MAX_MEETINGS: '1', GIFOS_CAPACITY_NEAR: '1' });
+    const b = new FakeBot();
+    const meetings = new MeetingStore(h);
+    const c = createContext({ cfg, meetings, bot: b, botName: 'notes-test' });
+    const one = meetings.add({ topic: 'One', room: 'roomone1', link: 'http://127.0.0.1:19510/meet#room=roomone1' });
+    const two = meetings.add({ topic: 'Two', room: 'roomtwo2', link: 'http://127.0.0.1:19510/meet#room=roomtwo2' });
+    assert.equal((await c.enterByHand(one, '')).state, 'live');
+    await assert.rejects(c.enterByHand(meetings.get(two.meeting_id), ''), /at capacity/);
+    assert.equal(b.calls.filter((x) => x[0] === 'join').length, 1, 'the second meeting never joined');
+    assert.equal((await c.enterByHand(meetings.get(one.meeting_id), '')).state, 'live', 'a live meeting does not count against itself');
+  } finally { fs.rmSync(h, { recursive: true, force: true }); }
+});
