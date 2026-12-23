@@ -37,12 +37,12 @@ test('a fork that throws or fails to spawn ends the start: joins are refused wit
   await p1.close(); await p2.close();
 });
 
-test('a child that never says it is alive is killed after bootMs', async (t) => {
+test('a child that never says it is alive is killed after aliveMs', async (t) => {
   let child;
-  const p = new WorkerPool(cfg(), creds, { workers: 1, bootMs: 100, forkWorker: () => (child = new FakeChild()) });
+  const p = new WorkerPool(cfg(), creds, { workers: 1, aliveMs: 100, forkWorker: () => (child = new FakeChild()) });
   t.after(() => p.close());
   const r = await Promise.race([p.workers[0].spawn().then(() => 'up', (e) => e.message), new Promise((res) => setTimeout(() => res('hung'), 2000))]);
-  assert.match(r, /did not boot within 100ms/);
+  assert.match(r, /never said it was alive within 100ms/);
   assert.equal(child.killed, true);
 });
 

@@ -13,9 +13,9 @@
 // - A worker that stops answering the heartbeat is killed and counts as lost.
 //   So is one that says it is alive and then does not say up within bootMs
 //   (a stalled boot would hold every join to it), and joins go to the next
-//   worker. That clock runs from the fork and again from the alive message:
-//   a child that never says it is alive is killed too, and a short join call
-//   budget must not kill a worker that is still starting.
+//   worker. That clock starts at the alive message, not at fork: a short join
+//   call budget must not kill a worker that is still starting. A child that
+//   never says it is alive is killed after aliveMs (a minute) from the fork.
 // - A call that gets no answer within callMs (joinMs for a browser start or
 //   a join) fails, but a worker that still answers the heartbeat stays up.
 //   A join that timed out keeps its seat until it answers, since the bot
@@ -183,23 +183,23 @@ class Worker {
       catch (e) { forkFailed = true; removeDir(tmpDir); const why = 'worker ' + this.index + ' could not start: ' + String((e && e.message) || e); this.lost(why); reject(new Error(why)); return; }
       this.child = child;
       let up = false;
-      // The heartbeat starts at up. bootMs runs from the fork (a child that never says it is alive), and again from
-      // the child's 'boot' line, so time spent reaching that line is not a failed boot. A child that never says up is
+      // The heartbeat starts at up. bootMs starts when the child says it is alive ('boot'), not at fork, so time spent
+      // reaching that line is not a failed boot; aliveMs covers the fork to that line. A child that never says up is
       // killed after bootMs.
       let boot = null;
-      const armBoot = () => {
+      const armBoot = (ms, what) => {
         clearTimeout(boot);
         boot = setTimeout(() => {
           if (up || this.child !== child) return;
-          this.error = 'worker ' + this.index + ' did not boot within ' + this.pool.bootMs + 'ms';
+          this.error = 'worker ' + this.index + ' ' + what + ' within ' + ms + 'ms';
           try { child.kill('SIGKILL'); } catch (e) { /* exit follows */ }
-        }, this.pool.bootMs);
+        }, ms);
         boot.unref();
       };
-      armBoot();
+      armBoot(this.pool.aliveMs, 'never said it was alive');
       child.on('message', (msg) => {
         if (!msg || typeof msg !== 'object') return;
-        if (msg.event === 'boot') { armBoot(); child.send({ type: 'boot', cfg, creds: id.creds, index: this.index }); return; }
+        if (msg.event === 'boot') { armBoot(this.pool.bootMs, 'did not boot'); child.send({ type: 'boot', cfg, creds: id.creds, index: this.index }); return; }
         if (msg.event === 'up') { up = true; clearTimeout(boot); this.state = 'up'; this.upAt = this.pool.now(); this.heartbeat(child); resolve(); return; }
         if (msg.event === 'pong') { this.missed = 0; return; }
         if (msg.event === 'thinking') { this.pool.thinkingFrom(this.index, msg.id, msg.on); return; }
@@ -506,7 +506,7 @@ class Worker {
 export class WorkerPool {
   // opts: { workers, rooms, onThinking(sessionId, on), onLost(sessionIds, why), forkWorker(index, { tmpDir }), closeMs,
   //         now(), heartbeatMs, stuckMs, backoffMs, backoffMaxMs, stableMs, callMs, joinMs, infoMs, voiceRetryMs,
-  //         leaveRetryMs, lateJoinMs, lateLeaveMs, bootMs }
+  //         leaveRetryMs, lateJoinMs, lateLeaveMs, bootMs, aliveMs }
   constructor(cfg, creds, opts = {}) {
     this.cfg = cfg;
     this.creds = creds;
@@ -527,6 +527,9 @@ export class WorkerPool {
     this.joinMs = opts.joinMs > 0 ? opts.joinMs : 5 * (cfg.timeoutMs || 120000);
     // A first boot may fetch the Kokoro weights; give it one join window.
     this.bootMs = opts.bootMs > 0 ? opts.bootMs : this.joinMs;
+    // From the fork to the child's first line ('boot'): a process start, never a browser start, so a minute is plenty
+    // even on a loaded box; a child that never gets there would otherwise hold every join sent to it.
+    this.aliveMs = opts.aliveMs > 0 ? opts.aliveMs : Math.max(60000, this.bootMs);
     this.infoMs = opts.infoMs > 0 ? opts.infoMs : 3000;
     this.voiceRetryMs = opts.voiceRetryMs > 0 ? opts.voiceRetryMs : 10000;
     this.leaveRetryMs = opts.leaveRetryMs > 0 ? opts.leaveRetryMs : 10000;
