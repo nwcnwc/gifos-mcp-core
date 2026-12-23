@@ -28,8 +28,12 @@ test('an invite lists the room password beside a plain link', () => {
   assert.equal(PASSWORD_LINK_NOTE.includes('http'), false);
 });
 
-test('a link that is the password itself is refused', () => {
-  assert.throws(() => plainLink('https://gifos.app/run.html#room=' + ROOM, ROOM), /must not contain the room password/);
+test('a link that carries the password in a parameter is refused; a room, host or path that holds it by chance is not', () => {
+  assert.throws(() => plainLink('https://gifos.app/run.html#room=abc&x=' + ROOM, ROOM), /must not contain the room password/);
+  assert.throws(() => plainLink('https://gifos.app/run.html?x=' + encodeURIComponent(ROOM) + '#room=abc', ROOM), /must not contain the room password/);
+  assert.equal(plainLink('https://gifos.app/meet#room=test', 'test'), 'https://gifos.app/meet#room=test', 'room test, password test');
+  for (const pw of ['meet', 'room', 'app', '1', 'gifos']) assert.equal(plainLink('https://gifos.app/meet#room=r1b2&v=0a1b', pw), 'https://gifos.app/meet#room=r1b2&v=0a1b', pw);
+  assert.equal(plainLink('https://gifos.app/meet#room=abc&p=' + ROOM, ROOM), 'https://gifos.app/meet#room=abc', 'a password key is taken out');
 });
 
 test('a local time is read in its time zone; an ISO time with an offset is as written', () => {

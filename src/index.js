@@ -17,7 +17,7 @@ export { plainLink, formatInvite, meetingInvite, broadcastInvite, parseWhen, ass
 export { ScheduleStore, publicOrder, localStamp, assertZone, cleanInstructions, withInstructions, INSTRUCTIONS_MAX } from './schedule.js';
 export { EventLog } from './events.js';
 export { LiveTranscript } from './voice/live.js';
-export { scrub, CAMERA_GAP, HAND_GAP, MIC_GAP, INTERJECT_GAP, CONTROLS_GAP, SNAPSHOT_GAP } from './voice/settings.js';
+export { scrub, redact, CAMERA_GAP, HAND_GAP, MIC_GAP, INTERJECT_GAP, CONTROLS_GAP, SNAPSHOT_GAP } from './voice/settings.js';
 export { KOKORO_MODEL, KOKORO_REVISION, KOKORO_FILES, kokoroDtypeFor } from './voice/kokoro.js';
 export { launchInstalled, browserCandidates, NO_BROWSER } from './browser.js';
 export { pictureFromBytes, pictureFromFile, botPicture, PICTURE_MAX } from './profile.js';

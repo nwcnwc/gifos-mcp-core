@@ -9,7 +9,7 @@ import { publicView, roomFromLink } from './meetings.js';
 import { gifosHostAllowed } from './links.js';
 import { plainLink } from './invite.js';
 import { LiveTranscript } from './voice/live.js';
-import { VOICE_GAP, scrub } from './voice/settings.js';
+import { VOICE_GAP, scrub, redact } from './voice/settings.js';
 import { ScheduleStore, publicOrder, localStamp, DEFAULT_SPAN_MS, cleanInstructions, withInstructions } from './schedule.js';
 import { EventLog } from './events.js';
 import { createClock } from './clock.js';
@@ -90,14 +90,14 @@ export function createContext({ cfg, meetings, bot, live, captions, botName, bot
     return secret.concat(schedule.all().map((o) => o.room_password).filter(Boolean), [...held], more.filter((s) => typeof s === 'string' && s));
   }
   function ok(obj) {
-    const raw = typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2);
-    return { content: [{ type: 'text', text: scrub(raw, secrets()) }] };
+    const text = typeof obj === 'string' ? scrub(obj, secrets()) : JSON.stringify(redact(obj, secrets()), null, 2);
+    return { content: [{ type: 'text', text }] };
   }
   function fail(message) {
     return { isError: true, content: [{ type: 'text', text: scrub(message, secrets()) }] };
   }
   function emit(event) {
-    const data = JSON.parse(scrub(JSON.stringify((event && event.data) || {}), secrets()));
+    const data = redact(JSON.parse(JSON.stringify((event && event.data) || {})), secrets());
     return events.append({ type: event.type, meeting_id: event.meeting_id, data });
   }
 

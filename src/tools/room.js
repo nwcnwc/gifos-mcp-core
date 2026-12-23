@@ -4,7 +4,7 @@
 // with that seat's rights (src/room.js). On an older GifOS site each answers
 // that the site does not have it yet.
 import { z } from 'zod';
-import { scrub } from '../voice/settings.js';
+import { scrub, redact } from '../voice/settings.js';
 import { meetingIdFor } from './shared.js';
 import { registerGuardTools } from './guard.js';
 
@@ -145,7 +145,7 @@ export function registerRoomTools(server, ctx, { name } = {}) {
       if (!pw && typeof ctx.hostPasswordFor === 'function') pw = ctx.hostPasswordFor(m.room) || '';
       if (!pw) throw new Error('This server keeps no host password for that room: pass host_password (the room\'s host password).');
       const v = await room(m, 'host.signin', { password: pw });
-      return { content: [{ type: 'text', text: scrub(JSON.stringify({ meeting_id: m.meeting_id, ...v }, null, 2), hide()) }] };
+      return { content: [{ type: 'text', text: JSON.stringify(redact({ meeting_id: m.meeting_id, ...v }, hide()), null, 2) }] };
     } catch (e) {
       return { isError: true, content: [{ type: 'text', text: scrub(String((e && e.message) || e), hide()) }] };
     }

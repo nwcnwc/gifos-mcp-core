@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { BoothPool } from '../booth.js';
 import { hostKey, roomFromLink, verifierFromLink } from '../links.js';
 import { roomName } from '../room-name.js';
-import { scrub } from '../voice/settings.js';
+import { scrub, redact } from '../voice/settings.js';
 
 const boothId = z.string().min(1).max(64).describe('The booth_id from open_booth (the broadcast room\'s name).');
 
@@ -49,7 +49,7 @@ export function registerBoothTools(server, ctx) {
         credentialsB64 = bytes.toString('base64');
       }
       const b = await pool.open({ room: r, verifier: key.verifier, seedHex: key.seedHex, name, credentialsB64 });
-      return { content: [{ type: 'text', text: scrub(JSON.stringify({ booth_id: b.room, ...(await b.state()) }, null, 2), hide()) }] };
+      return { content: [{ type: 'text', text: JSON.stringify(redact({ booth_id: b.room, ...(await b.state()) }, hide()), null, 2) }] };
     } catch (e) {
       return { isError: true, content: [{ type: 'text', text: scrub(String((e && e.message) || e), hide()) }] };
     }

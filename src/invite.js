@@ -20,12 +20,15 @@ export function plainLink(link, roomPassword) {
   for (const k of PASSWORD_KEYS) h.delete(k);
   const hs = h.toString();
   u.hash = hs || '';
-  const out = u.toString();
+  // The password keys are gone; a password left in the link can only be the value of some other parameter. The host,
+  // the path and the room name are not checked: a room 'test' with the password 'test' is a normal open room, and a
+  // password such as 'meet' or '1' occurs in links by chance.
   const secret = String(roomPassword || '');
-  if (secret && (out.includes(secret) || out.includes(encodeURIComponent(secret)))) {
+  const rest = [...u.searchParams.values(), ...[...h.entries()].filter(([k]) => k !== 'room').map(([, v]) => v)];
+  if (secret && rest.some((v) => v === secret || (secret.length >= 8 && v.includes(secret)))) {
     throw new Error('The meeting link must not contain the room password. Send the plain link, and type the password separately.');
   }
-  return out;
+  return u.toString();
 }
 
 export function urlsOf(text) {
