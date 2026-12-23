@@ -13,8 +13,9 @@
 // - A worker that stops answering the heartbeat is killed and counts as lost.
 //   So is one that says it is alive and then does not say up within bootMs
 //   (a stalled boot would hold every join to it), and joins go to the next
-//   worker. The clock starts at that alive message, not at fork: a short
-//   join call budget must not kill a worker that is still starting.
+//   worker. That clock runs from the fork and again from the alive message:
+//   a child that never says it is alive is killed too, and a short join call
+//   budget must not kill a worker that is still starting.
 // - A call that gets no answer within callMs (joinMs for a browser start or
 //   a join) fails, but a worker that still answers the heartbeat stays up.
 //   A join that timed out keeps its seat until it answers, since the bot
@@ -130,7 +131,7 @@ class Worker {
     this.startRetryAt = 0;    // pool.now() before which joins skip this worker
     this.startError = '';
     this.upAt = 0;
-    this.lastPong = 0;
+    this.missed = 0;          // pings sent since the last pong
     this.beat = null;
   }
 
@@ -173,13 +174,18 @@ class Worker {
     const tmpDir = workerTmpDir(this.pool.cfg, this.index);
     removeDir(tmpDir);
     try { fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 }); } catch (e) { log('could not make ' + tmpDir + ': ' + ((e && e.message) || e)); }
+    let forkFailed = false;
     this.booting = new Promise((resolve, reject) => {
-      const child = this.pool.forkWorker(this.index, { tmpDir });
+      let child;
+      // A fork that throws (EAGAIN, ENOMEM) is a lost worker like any other: booting clears and the backoff starts,
+      // so a join is refused with the wait instead of waiting on a promise that never settles.
+      try { child = this.pool.forkWorker(this.index, { tmpDir }); }
+      catch (e) { forkFailed = true; removeDir(tmpDir); const why = 'worker ' + this.index + ' could not start: ' + String((e && e.message) || e); this.lost(why); reject(new Error(why)); return; }
       this.child = child;
       let up = false;
-      // The heartbeat starts at up. bootMs starts when the child says it is
-      // alive, not at fork, so time spent reaching that line is not a failed
-      // boot. A child that never says up is still killed after bootMs.
+      // The heartbeat starts at up. bootMs runs from the fork (a child that never says it is alive), and again from
+      // the child's 'boot' line, so time spent reaching that line is not a failed boot. A child that never says up is
+      // killed after bootMs.
       let boot = null;
       const armBoot = () => {
         clearTimeout(boot);
@@ -190,22 +196,31 @@ class Worker {
         }, this.pool.bootMs);
         boot.unref();
       };
+      armBoot();
       child.on('message', (msg) => {
         if (!msg || typeof msg !== 'object') return;
         if (msg.event === 'boot') { armBoot(); child.send({ type: 'boot', cfg, creds: id.creds, index: this.index }); return; }
         if (msg.event === 'up') { up = true; clearTimeout(boot); this.state = 'up'; this.upAt = this.pool.now(); this.heartbeat(child); resolve(); return; }
-        if (msg.event === 'pong') { this.lastPong = Date.now(); return; }
+        if (msg.event === 'pong') { this.missed = 0; return; }
         if (msg.event === 'thinking') { this.pool.thinkingFrom(this.index, msg.id, msg.on); return; }
         if (msg.id != null && this.late.has(msg.id)) { this.landedLate(msg); return; }
         if (msg.id != null && this.pending.has(msg.id)) {
           const p = this.pending.get(msg.id);
           this.pending.delete(msg.id);
           clearTimeout(p.timer);
+          // a room is held the moment its join answers, before any continuation runs: a late-join list check that
+          // lands in the same read must not take this fresh room for a stray one
+          if (msg.ok && p.method === 'join' && msg.value != null) { this.rooms.add(String(msg.value)); this.leftLate.delete(String(msg.value)); }
           if (msg.ok) p.resolve(msg.value);
           else p.reject(new Error(msg.error || 'The worker call failed.'));
         }
       });
-      child.on('error', (e) => { this.error = String((e && e.message) || e); });
+      // 'error' with no process behind it (the spawn failed) is never followed by 'exit': end it here. On a live
+      // child (a send that failed) the error is only noted; its exit, if any, follows.
+      child.on('error', (e) => {
+        this.error = String((e && e.message) || e);
+        if (child.pid === undefined && this.child === child) { clearTimeout(boot); removeDir(tmpDir); this.lost(this.error); if (!up) reject(new Error(this.error)); }
+      });
       child.on('exit', (code, signal) => {
         clearTimeout(boot);
         // A worker killed under its browser could not remove its own.
@@ -215,22 +230,26 @@ class Worker {
         if (!up) reject(new Error(why));
       });
     });
+    if (forkFailed) { const failed = this.booting; this.booting = null; return failed; }   // lost() ran inside the executor, before this assignment
     return this.booting;
   }
 
-  // A wedged event loop answers no call, so a ping that goes unanswered for
-  // stuckMs kills the child. exit then runs lost() as for any crash.
+  // A wedged event loop answers no call, so pings that go unanswered for
+  // stuckMs kill the child. exit then runs lost() as for any crash. Missed
+  // pings are counted, not wall time: a machine that was suspended or paused
+  // ran no ticks meanwhile, and a worker that answers the next ping is fine.
   heartbeat(child) {
-    this.lastPong = Date.now();
+    this.missed = 0;
+    const limit = Math.max(1, Math.ceil(this.pool.stuckMs / this.pool.heartbeatMs));
     this.beat = setInterval(() => {
       if (this.child !== child) return;
-      const quiet = Date.now() - this.lastPong;
-      if (quiet > this.pool.stuckMs) {
-        this.error = 'worker ' + this.index + ' stopped answering (no heartbeat for ' + quiet + 'ms)';
+      if (this.missed >= limit) {
+        this.error = 'worker ' + this.index + ' stopped answering (no heartbeat for ' + this.missed * this.pool.heartbeatMs + 'ms)';
         clearInterval(this.beat);
         try { child.kill('SIGKILL'); } catch (e) { /* already gone */ }
         return;
       }
+      this.missed++;
       try { child.send({ type: 'ping' }); } catch (e) { /* exit follows */ }
     }, this.pool.heartbeatMs);
     this.beat.unref();
