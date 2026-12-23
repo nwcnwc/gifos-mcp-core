@@ -494,8 +494,8 @@ function buildOrder(input, now) {
   if (!input || !input.link) throw new Error('schedule_meeting needs a GifOS meeting link.');
   const room = input.room || roomFromLink(input.link);
   if (!room) throw new Error('That is not a GifOS meeting link.');
+  // '' = a room with no room password (the default private meeting): the clock joins with none
   const roomPassword = String(input.room_password || '');
-  if (!roomPassword) throw new Error('schedule_meeting needs the room password.');
   const link = plainLink(input.link, roomPassword);
   if (!input.start) throw new Error('schedule_meeting needs a start time.');
   const start = Date.parse(input.start);

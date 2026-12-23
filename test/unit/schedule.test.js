@@ -443,3 +443,22 @@ test('an order moved to a new window after its room failed or it waited for capa
   await clock.tick(start + day + 60 * 1000);
   assert.equal(clock.held(), 0, 'no per-order keys kept for cancelled orders');
 });
+
+test('a meeting with no room password (the default private meeting) is scheduled and joined with none', async () => {
+  const store = new ScheduleStore(homeDir());
+  const meetings = memoryMeetings();
+  const calls = [];
+  const { order: row } = store.add(order({ room_password: undefined }));
+  assert.equal(row.room_password, '');
+  meetings.add({ meeting_id: 'm_open', room: 'room123', link: LINK, topic: 'Notes' });
+  store.setPhase(row.schedule_id, { meeting_id: 'm_open' });
+  const clock = createClock({
+    schedule: store, meetings, cap: 2, near: 1, horizonMs: 24 * 60 * 60 * 1000,
+    join: async (item) => { calls.push(['join', item.room_password]); const m = meetings.get(item.meeting_id); m.state = 'live'; m.session_id = 's1'; return m; },
+    leave: async () => {},
+    people: async () => [{ name: 'Ada', bot: false }],
+  });
+  await clock.tick(Date.parse(row.start) - 30 * 1000);
+  assert.deepEqual(calls, [['join', '']]);
+  assert.equal(store.get(row.schedule_id).phase, 'live');
+});

@@ -346,10 +346,10 @@ export function registerSharedTools(server, ctx, { name, version }) {
 
   server.registerTool('schedule_meeting', {
     title: 'Schedule the bot to join a meeting',
-    description: 'Stores a join order for a link that already exists. room_password is the password guests were given in the invite. The bot joins one minute before start unless early_margin says otherwise. end may be omitted; the stored end is then start plus 8 hours. This call does not join yet and does not send mail. The room password is kept on the schedule and is not returned.',
+    description: 'Stores a join order for a link that already exists. room_password is the password guests were given in the invite, if it has one (a meeting with no room password needs none). The bot joins one minute before start unless early_margin says otherwise. end may be omitted; the stored end is then start plus 8 hours. This call does not join yet and does not send mail. The room password is kept on the schedule and is not returned.',
     inputSchema: {
       link: z.string().url().max(2048).describe('The plain GifOS link from ' + makes + '.'),
-      room_password: z.string().min(1).max(200).describe('The room password guests type. Stored for rejoin. Not returned. Keep it in a secrets vault or other safe storage, never in chat, notes or logs, and read it from there into this argument.'),
+      room_password: z.string().min(1).max(200).optional().describe('The room password guests type, if the meeting has one; leave it out for a meeting with none (never make one up). Stored for rejoin. Not returned. Keep it in a secrets vault or other safe storage, never in chat, notes or logs, and read it from there into this argument.'),
       start: z.string().min(1).max(64).describe('When the bot should be in the room, as an ISO time.'),
       end: z.string().max(64).optional().describe('When overrun starts. Omit for start plus 8 hours.'),
       timezone: z.string().max(80).optional().describe('IANA time zone. Default UTC.'),
@@ -474,7 +474,7 @@ export function registerSharedTools(server, ctx, { name, version }) {
     inputSchema: {
       orders: z.array(z.object({
         link: z.string().url().max(2048).describe('The plain GifOS meeting link.'),
-        room_password: z.string().min(1).max(200).describe('The room password guests type. Stored for rejoin. Not returned. Keep it in a secrets vault or other safe storage, never in chat, notes or logs, and read it from there into this argument.'),
+        room_password: z.string().min(1).max(200).optional().describe('The room password guests type, if the meeting has one; leave it out for a meeting with none (never make one up). Stored for rejoin. Not returned. Keep it in a secrets vault or other safe storage, never in chat, notes or logs, and read it from there into this argument.'),
         start: z.string().min(1).max(64).describe('When the bot should be in the room, as an ISO time.'),
         end: z.string().max(64).optional().describe('When overrun starts. Omit for start plus 8 hours.'),
         timezone: z.string().max(80).optional().describe('IANA time zone. Default UTC.'),
