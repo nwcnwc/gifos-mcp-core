@@ -28,6 +28,7 @@ const HOST_WAIT_MS = 90000;      // a fresh page must be the host with its relay
 const NOT_HOST_MAX_MS = 120000;  // seated but not the host (or no relay) this long: reload in place
 const PAGE_BACK_MS = 45000;      // the page went away (it reloads itself for a release): wait this long, then reload
 const STALL_MS = 20000;          // "sending" but the position stood still this long: reload in place
+const RECOVER_MS = 5000, RECOVER_MAX_MS = 5 * 60 * 1000;   // a failed recovery waits 5 s, doubling to 5 min, and tries again
 const START_FAILS_MAX = 5;       // files in a row that would not start: the booth reports itself broken
 const EARLY_S = 8;               // an end more than this many seconds before the length is a bad spot, not the end
 const EARLY_TRIES = 5;           // tries at one bad spot before moving on to the next file
@@ -255,6 +256,16 @@ export class Booth {
   }
 
   async start() {
+    await this.launch();
+    await this.join();
+    this.loop = this.run();
+    this.loop.catch((e) => { this.lastError = String((e && e.message) || e).slice(0, 300); this.note('stopped', { why: this.lastError }); });
+    this.note('open', { link: this.link() });
+  }
+
+  // The browser for this booth: its persistent profile, the start script and the first page. Run again when Chromium
+  // itself is gone (killed, out of memory), so a booth made to run for days comes back by itself.
+  async launch() {
     const dir = path.join(this.cfg.home, 'booth-' + this.room);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const args = ['--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling',
@@ -265,6 +276,9 @@ export class Booth {
     const started = this.pool.launchFn ? { browser: await this.pool.launchFn(dir, opts), used: 'test' }
       : await launchInstalled((o) => chromium.launchPersistentContext(dir, o), opts, this.cfg);
     this.ctx = started.browser;
+    this.ctxGone = false;
+    const ctx = this.ctx;
+    if (typeof ctx.on === 'function') ctx.on('close', () => { if (this.ctx === ctx) this.ctxGone = true; });
     this.ctx.setDefaultTimeout(30000);
     const keep = {
       ['gifos_vadm_' + this.room + '.' + this.verifier]: this.seedHex,
@@ -281,10 +295,22 @@ export class Booth {
     this.page = this.ctx.pages()[0] || await this.ctx.newPage();
     this.watchPage();
     if (this.credB64) await this.loadCredentials();
+  }
+
+  // Chromium is gone (the context closed, or a call says its target closed): a new browser on the same profile, and
+  // the same join. The list and the place in it are kept, so playback goes on from the same second.
+  async relaunch(why) {
+    this.counts.reloads++;
+    this.note('relaunch', { why });
+    if (this.playing) this.resume = { i: this.playing.i, file: this.playing.file, pos: this.playing.pos };
+    this.playing = null;
+    const old = this.ctx;
+    this.ctx = null;
+    if (old) await old.close().catch(() => {});
+    await this.launch();
     await this.join();
-    this.loop = this.run();
-    this.loop.catch((e) => { this.lastError = String((e && e.message) || e).slice(0, 300); this.note('stopped', { why: this.lastError }); });
-    this.note('open', { link: this.link() });
+    this.loadedOn = this.siteLatest();
+    this.notHostSince = 0; this.goneSince = 0; this.crashed = false;
   }
 
   watchPage() {
@@ -429,21 +455,28 @@ export class Booth {
   }
 
   wake() { if (this.wakeFn) this.wakeFn(); }
+  sleep(ms) { return new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); }); }
 
   // The booth's own loop: keeps the seat the host, the list playing, and the page on the live release.
+  // Trouble never stops it: a site or network that is away for a while, or a browser that died, heals, so each failed
+  // recovery waits longer (RECOVER_MS doubling to RECOVER_MAX_MS) and tries again; a good tick starts the wait over.
   async run() {
-    let fatalFails = 0;
+    let fails = 0;
     while (!this.closed) {
       try {
+        if (this.ctxGone) throw new Error('the browser closed');
         await this.tick();
-        fatalFails = 0;
+        fails = 0; this.troubles = 0;
       } catch (e) {
         const m = String((e && e.message) || e).slice(0, 300);
         this.lastError = m;
-        this.note('trouble', { m });
+        this.note('trouble', { m, fails: fails + 1 });
+        this.troubles = fails + 1;
         if (this.closed) return;
-        if (++fatalFails >= 3) { this.broken = true; throw new Error(m); }
-        await this.reload('trouble: ' + m).catch((x) => { this.lastError = String((x && x.message) || x).slice(0, 300); });
+        if (fails++ > 0) await this.sleep(Math.min(RECOVER_MAX_MS, RECOVER_MS * 2 ** (fails - 2)));
+        if (this.closed) return;
+        const gone = this.ctxGone || /Target (page, context or browser )?(has been )?closed|browser has been closed/i.test(m);
+        await (gone ? this.relaunch(m) : this.reload('trouble: ' + m)).catch((x) => { this.lastError = String((x && x.message) || x).slice(0, 300); });
       }
       if (this.closed) return;
       // Wake at once when a video ends (checked in the page every 100 ms), or when play_video asks; else after a poll.
@@ -605,6 +638,7 @@ export class Booth {
       counts: { ...this.counts },
       last_event: this.lastEvent,
       error: this.broken ? this.lastError : null,
+      recovering: this.troubles ? { tries: this.troubles, error: this.lastError } : null,
     };
   }
 

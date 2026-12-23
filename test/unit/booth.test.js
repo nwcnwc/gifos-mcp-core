@@ -154,3 +154,19 @@ test('a credentials file is taken once, and again when the file changes (a new p
     assert.deepEqual(used, ['QUFB', 'QkJC']);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('a booth made to run for days never gives up: trouble backs off and tries again, a dead browser is relaunched', async () => {
+  const { b } = fakeBooth(['/a.webm']);
+  const slept = [], relaunched = [];
+  b.sleep = async (ms) => { slept.push(ms); };
+  b.relaunch = async (why) => { relaunched.push(why); b.ctxGone = false; };
+  let bad = 6;
+  const tick = b.tick.bind(b);
+  b.tick = async () => { if (bad > 0) { bad--; throw new Error(bad === 2 ? 'page.evaluate: Target page, context or browser has been closed' : 'the site is away'); } return tick(); };
+  const done = new Promise((r) => { b.wake = () => {}; const st = b.tick; b.tick = async () => { const v = await st(); if (bad === 0) { b.closed = true; r(); } return v; }; });
+  b.run();
+  await done;
+  assert.ok(!b.broken, 'never broken by trouble that can heal');
+  assert.deepEqual(slept, [5000, 10000, 20000, 40000, 80000], 'each failed recovery waits longer');
+  assert.equal(relaunched.length, 1, 'a closed browser is relaunched, not reloaded');
+});
