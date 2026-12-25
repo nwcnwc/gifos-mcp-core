@@ -36,7 +36,8 @@
 //               sent to chat. Unset: chat only. The voice runs in this bot's process (GIFOS_TTS_ENGINE=none turns it off).
 //   picture     path of the bot's profile picture (GIF, PNG, JPEG, WebP, up to 256 KB), shown to the room like anyone's.
 //               One picture per bot process; GIFOS_BOT_PICTURE wins when set. Rooms without a password blur it.
-//   handler     path of a module exporting onMessage(message, room): called on the lead for every chat or spoken
+//   handler     a file in the operator's handler folder (src/handler-file.js), a module exporting onMessage(message,
+//               room): called on the lead for every chat or spoken
 //               line from a person; room.sendChat(text) and room.say(text) answer. See examples/.
 //               With stage on, the handler is called only for the person the staged bot promoted (src/stagehost.js).
 //   stage       false (default): the guard never touches the Stage. true: a bot takes a free Stage spot whenever no
@@ -61,6 +62,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { handlerFile } from './handler-file.js';
 import { roomFromLink } from './links.js';
 import { makeLimiter, suffix } from './log-limit.js';
 import { scrub } from './voice/settings.js';
@@ -120,7 +122,7 @@ export function normalizePolicy(p, base) {
     blur_all: p.blur_all !== false,
     greet: p.greet === false ? false : (greetCustom ? p.greet : (stage.stage ? STAGE_GREETING : defaultGreeting(p.blur_all !== false))),
     rank,
-    handler: rel(p.handler),
+    handler: p.handler ? String(p.handler) : '',
     chat_answers: p.chat_answers !== false,
     voice: typeof p.voice === 'string' && /^[a-z]{2}_[a-z0-9]+$/i.test(p.voice.trim()) ? p.voice.trim() : '',
     picture: rel(p.picture),
@@ -409,7 +411,7 @@ export class RoomGuard {
   botName() { const n = typeof this.ctx.ourNames === 'function' ? this.ctx.ourNames() : [this.ctx.botName]; return String((n && n[0]) || this.ctx.botName || this.policy.name || ''); }
   async start() {
     if (this.policy.handler) {
-      const mod = await import(pathToFileURL(this.policy.handler).href);
+      const mod = await import(pathToFileURL(handlerFile(this.policy.handler, this.ctx.cfg.handlerDir)).href);
       this.handler = typeof mod.onMessage === 'function' ? mod.onMessage : (mod.default && mod.default.onMessage) || null;
       if (!this.handler) throw new Error('The guard handler module exports no onMessage.');
     }

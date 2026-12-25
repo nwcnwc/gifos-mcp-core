@@ -23,7 +23,7 @@ export function registerGuardTools(server, ctx) {
       blur_all: z.boolean().optional().describe('Press Blur guests when offered (default true).'),
       greet: z.union([z.boolean(), z.string().max(400)]).optional().describe('true (default text), false (no welcome), or your own welcome text; it must contain {names}, which becomes the newcomers\' names.'),
       rank: z.number().int().min(0).max(9).optional().describe('Sibling order: 0 leads.'),
-      handler: z.string().max(1024).optional().describe('Path of a module exporting onMessage(message, room).'),
+      handler: z.string().max(1024).optional().describe('A file in the handler folder of whoever runs this server (GIFOS_HANDLER_DIR): a module exporting onMessage(message, room).'),
     },
   }, guarded(async (args) => {
     // A room this server made keeps its host password (the product's ctx.hostPasswordFor): mode admin needs no host_password then.

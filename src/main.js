@@ -3,7 +3,7 @@
 // workers), then serve MCP over stdio or over HTTP on 127.0.0.1.
 //
 //   <bin>                 MCP over stdio (what Grok Bot launches)
-//   <bin> --http [port]   MCP over streamable HTTP on 127.0.0.1
+//   <bin> --http [port]   MCP over streamable HTTP on 127.0.0.1, with a bearer token (src/http-token.js)
 //
 // HTTP mode binds its port FIRST: a second copy on a port in use exits at once (code 1) with no browser and no stores
 // touched, so a leftover server is never joined by a twin. GIFOS_PARENT_PID (or --parent-pid N), when given, ends the
@@ -30,9 +30,11 @@ import { LiveTranscript, watchCaptions } from './voice/live.js';
 import { scrub } from './voice/settings.js';
 import { installKokoro, KOKORO_REVISION } from './voice/kokoro.js';
 import { log } from './log.js';
+import { httpToken, bearerOk } from './http-token.js';
 
 export const ENV_HELP = 'Environment: GIFOS_URL, GIFOS_RELAY, GIFOS_BOT_NAME, GIFOS_BOT_PASSWORD, GIFOS_STT_APP,\n' +
-  'GIFOS_MCP_HOME, GIFOS_HEADLESS, GIFOS_CHROME, GIFOS_TIMEOUT_MS, GIFOS_MCP_HTTP_TOKEN, GIFOS_MCP_LAZY,\n' +
+  'GIFOS_MCP_HOME, GIFOS_HEADLESS, GIFOS_CHROME, GIFOS_TIMEOUT_MS, GIFOS_MCP_HTTP_TOKEN (default: made and kept in\n' +
+  'GIFOS_MCP_HOME/http-token), GIFOS_MCP_LAZY, GIFOS_GUARD_CONFIG, GIFOS_HANDLER_DIR,\n' +
   'GIFOS_TRANSCRIPT_POLL_MS, GIFOS_TTS_ENGINE, GIFOS_TTS_APP, GIFOS_TTS_URL, GIFOS_TTS_VOICE, GIFOS_KOKORO_URL, GIFOS_STT_URL,\n' +
   'GIFOS_MAX_MEETINGS, GIFOS_CAPACITY_NEAR, GIFOS_SCHEDULE_HORIZON_MS, GIFOS_WORKERS, GIFOS_WORKER_ROOMS,\n' +
   'GIFOS_BOT_MODE (core: no browser; auto: the core first, the browser only where the core cannot join yet),\n' +
@@ -142,8 +144,9 @@ export async function runMain(product, argv = process.argv.slice(2), env = proce
     }
   }
 
-  let rt;
+  let rt, auth;
   try {
+    if (srv) auth = httpToken(loadConfig(env).home, env);
     rt = await createRuntime(env);
   } catch (e) {
     log(String((e && e.message) || e));
@@ -188,10 +191,9 @@ export async function runMain(product, argv = process.argv.slice(2), env = proce
   }
 
   if (srv) {
-    const token = env.GIFOS_MCP_HTTP_TOKEN || '';
     handle = async (req, res) => {
-      if (token && req.headers.authorization !== 'Bearer ' + token) {
-        res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"unauthorized"}');
+      if (!bearerOk(req.headers.authorization, auth.token)) {
+        res.writeHead(401, { 'content-type': 'application/json', 'www-authenticate': 'Bearer' }).end('{"error":"unauthorized"}');
         return;
       }
       if (!req.url || !req.url.startsWith('/mcp')) { res.writeHead(404).end(); return; }
@@ -211,7 +213,7 @@ export async function runMain(product, argv = process.argv.slice(2), env = proce
         if (!res.headersSent) res.writeHead(500).end();
       }
     };
-    log('listening on http://127.0.0.1:' + port + '/mcp');
+    log('listening on http://127.0.0.1:' + port + '/mcp; clients send Authorization: Bearer <the token in ' + auth.from + '>');
   } else {
     await boot.connect(new StdioServerTransport());
     process.stdin.on('close', () => shutdown(0));

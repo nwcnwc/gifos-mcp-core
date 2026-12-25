@@ -58,6 +58,8 @@ export function loadConfig(env = process.env) {
     botSibling: /^(1|true|yes)$/i.test(String(env.GIFOS_BOT_SIBLING || '')),
     // A guard config (src/guard.js): hold rooms as their admin when the server starts.
     guardConfig: env.GIFOS_GUARD_CONFIG || '',
+    // The one folder guard handlers load from (src/handler-file.js). No tool argument and no guard config can set it.
+    handlerDir: path.resolve(String(env.GIFOS_HANDLER_DIR || '').trim() || path.join(home, 'handlers')),
     // GIFOS_CREDENTIALS: path of a GifOS credentials file (a subscription GIF or a pass such as the staff pass). Read
     // once at start; its bytes go only into the bot's own browser, which joins every meeting with that plan.
     credentials: env.GIFOS_CREDENTIALS ? path.resolve(String(env.GIFOS_CREDENTIALS).trim()) : '',

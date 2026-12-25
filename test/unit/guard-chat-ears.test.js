@@ -3,15 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { RoomGuard, normalizePolicy } from '../../src/guard.js';
+import { tmpHome } from './fixtures/tmp-home.js';
 
 function fakeCtx(transcribing) {
   const rows = new Map();
   const started = [];
   const ctx = {
-    botName: 'Gwen', emit: () => {},
+    cfg: { handlerDir }, botName: 'Gwen', emit: () => {},
     meetings: { get: (id) => rows.get(id) || null },
     holdSeat: (id, f) => { rows.set(id, Object.assign({}, rows.get(id), f)); return rows.get(id); },
     joinByLink: async () => { const m = { meeting_id: 'm1', room: 'r', state: 'live', session_id: 'mt_1', transcribing }; rows.set('m1', m); return { meeting: m }; },
@@ -20,12 +20,8 @@ function fakeCtx(transcribing) {
   };
   return { ctx, started };
 }
-const handlerFile = () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-ears-'));
-  const f = path.join(d, 'h.mjs');
-  fs.writeFileSync(f, 'export async function onMessage() {}\n');
-  return f;
-};
+const handlerDir = tmpHome('guard-ears-');
+const handlerFile = () => { fs.writeFileSync(path.join(handlerDir, 'h.mjs'), 'export async function onMessage() {}\n'); return 'h.mjs'; };
 const policy = (handler) => normalizePolicy({ link: 'https://gifos.app/meet#room=r', mode: 'admin', host_password: 'x', greet: false, blur_all: false, handler }, '/');
 
 test('a handler guard starts the line poll when the join did not (transcribe off)', async () => {

@@ -91,3 +91,60 @@ test('a wedged meeting page: get_meeting_state and people return a typed timeout
   await assert.rejects(d.people('s1'), (e) => e.code === 'PAGE_TIMEOUT');
   assert.ok(Date.now() - t0 < 1000, 'took ' + (Date.now() - t0) + ' ms');
 });
+
+// ---- the bearer token ----
+const ask = async (port, headers = {}) => (await fetch('http://127.0.0.1:' + port + '/mcp', { method: 'POST',
+  headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })).status;
+const up = async (s) => { for (let i = 0; i < 100 && !/listening on/.test(s.out()); i++) await new Promise((r) => setTimeout(r, 50)); assert.match(s.out(), /listening on/); };
+const start = async (t, h, port, env) => { const s = serve(h, port, env); t.after(() => { s.child.kill('SIGKILL'); }); await up(s); return s; };
+const stop = async (s) => { s.child.kill('SIGKILL'); await s.exited; };
+
+test('HTTP mode always asks for a token: made at the first start, kept for the owner only, the same after a restart, never logged', async (t) => {
+  const port = await freePort(), h = home(t), file = path.join(h, 'mcp', 'http-token');
+  let s = await start(t, h, port);
+  assert.equal(await ask(port), 401, 'no token');
+  assert.equal(await ask(port, { authorization: 'Bearer wrong' }), 401);
+  const token = fs.readFileSync(file, 'utf8').trim();
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(await ask(port, { authorization: 'Bearer ' + token }), 200);
+  assert.ok(!s.out().includes(token), 'the log holds the token'); assert.ok(s.out().includes(file), 'the log names the file');
+  await stop(s);
+  s = await start(t, h, port);
+  assert.equal(await ask(port, { authorization: 'Bearer ' + token }), 200, 'the same token after a restart');
+  await stop(s);
+  // a file others could read may have been read: a new token
+  fs.chmodSync(file, 0o644);
+  s = await start(t, h, port);
+  assert.equal(await ask(port, { authorization: 'Bearer ' + token }), 401);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(await ask(port, { authorization: 'Bearer ' + fs.readFileSync(file, 'utf8').trim() }), 200);
+  await stop(s);
+});
+
+test('GIFOS_MCP_HTTP_TOKEN set by the operator is the token; set to nothing, the kept one is', async (t) => {
+  const port = await freePort(), h = home(t), file = path.join(h, 'mcp', 'http-token');
+  let s = await start(t, h, port, { GIFOS_MCP_HTTP_TOKEN: 'operator-token-1' });
+  assert.equal(await ask(port), 401);
+  assert.equal(await ask(port, { authorization: 'Bearer operator-token-1' }), 200);
+  assert.ok(!s.out().includes('operator-token-1')); assert.ok(!fs.existsSync(file));
+  await stop(s);
+  s = await start(t, h, port, { GIFOS_MCP_HTTP_TOKEN: '' });
+  assert.equal(await ask(port), 401); assert.equal(await ask(port, { authorization: 'Bearer ' }), 401);
+  assert.equal(await ask(port, { authorization: 'Bearer ' + fs.readFileSync(file, 'utf8').trim() }), 200);
+  await stop(s);
+});
+
+test('a link or a damaged file is replaced, never followed', async (t) => {
+  const { httpToken } = await import('../../src/http-token.js');
+  const h = home(t), file = path.join(h, 'http-token'), other = path.join(h, 'other');
+  fs.writeFileSync(other, 'A'.repeat(43) + '\n', { mode: 0o600 });
+  fs.symlinkSync(other, file);
+  const a = httpToken(h, {});
+  assert.notEqual(a.token, 'A'.repeat(43)); assert.ok(!fs.lstatSync(file).isSymbolicLink());
+  assert.equal(fs.readFileSync(other, 'utf8').trim(), 'A'.repeat(43), 'the linked file is untouched');
+  assert.equal(httpToken(h, {}).token, a.token);
+  fs.writeFileSync(file, 'cut sh', { mode: 0o600 });
+  assert.match(httpToken(h, {}).token, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(fs.readdirSync(h).sort(), ['http-token', 'other'], 'no leftovers');
+});
