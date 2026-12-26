@@ -40,9 +40,9 @@
 //               room): called on the lead for every chat or spoken
 //               line from a person; room.sendChat(text) and room.say(text) answer. See examples/.
 //               With stage on, the handler is called only for the person the staged bot promoted (src/stagehost.js).
-//   stage       false (default): the guard never touches the Stage. true: a bot takes a free Stage spot whenever no
-//               bot is up there (it never moves a human), the bot on the Stage is the one that greets, and it brings
-//               up one raised hand at a time. stage_idle_s, stage_max_s, stage_takeover_s, stage_done_words: src/stagehost.js.
+//   stage       false (default): the guard never touches the Stage. true: the lead takes a free Stage spot and
+//               greets from there; a co-admin is up, and greets, only while the lead is not (it steps down once the lead is
+//               up beside it). No bot moves a human. The bot up there brings up one raised hand at a time. stage_idle_s, stage_max_s, stage_takeover_s, stage_done_words: src/stagehost.js.
 //   name        optional fallback for the greeting's {bot} when the process has no bot name. GIFOS_BOT_NAME wins.
 //   no_blur     false (default). true: while the bot holds the room and the room's host right lets viewers tap to
 //               unblur (GifOS 0.9.28.34+, the room's clear mode), the bot picks No blur in the meeting through the
@@ -66,7 +66,7 @@ import { handlerFile } from './handler-file.js';
 import { roomFromLink } from './links.js';
 import { makeLimiter, suffix } from './log-limit.js';
 import { scrub } from './voice/settings.js';
-import { STAGE_GREETING, firstName, noteLine, planStage, shouldAnswer, stageTiming, stageView } from './stagehost.js';
+import { STAGE_GREETING, firstName, greets, noteLine, planStage, shouldAnswer, stageTiming, stageView } from './stagehost.js';
 
 export const GREETING = 'Welcome, {names}! This is a GifOS public room: be kind. If someone is out of line, tap Vote, then "Vote out of room" on them.';
 // Said only when the guard blurs everyone (blur_all): otherwise it is not true.
@@ -139,7 +139,7 @@ export function newMemory() {
   const never = -Infinity;   // no throttle has run yet, whatever the clock reads
   return { credLoaded: false, capOffSince: 0, lastCapture: never, lastRetake: never, siblingSeenAt: 0, firstLookAt: 0, holderSeenAt: 0, pair: null, pwWrongSince: 0, lastPwFix: never,
     role: 'starting', seen: null, queue: [], lastGreet: never, blurGap: false, signinAt: never,
-    stageEmptySince: null, stageFullNoted: false, promoted: null, onStage: false, served: null,
+    stageMove: '', stageMoveSince: 0, greeterSeenAt: 0, watchEnded: 0, finishing: false, stageFullNoted: false, promoted: null, onStage: false, served: null,
     noBlurAt: never, noBlurTries: 0, noBlurGap: false };
 }
 
@@ -340,8 +340,8 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   }
   const people = state.people || [];
   // Stage off: the lead greets, and a co-admin does not (it does not greet them later either).
-  // Stage on: the lead greets, and only while it is on the Stage (one greeter, so two bots never both welcome a person).
-  const mayGreet = policy.stage ? (lead && !!(state.stage && state.stage.me_on)) : lead;
+  // Stage on: the lead while it is on the Stage, else the bot that is up alone (greets(): one greeter at a time).
+  const mayGreet = policy.stage ? greets(lead, state.stage) : lead;
   // Who was here when this bot first looked: not newcomers. A guard that first looks as a co-admin under the pair law cannot
   // know whom the lead has greeted: they wait in its queue as of this look, and are owed a greeting only if the lead is
   // last seen within its own greeting bound of it (the window below); a lead that stays greets them itself.
@@ -366,19 +366,29 @@ function leadDuties(state, policy, mem, now, lead, act, out) {
   // takeover takes a while): the window is counted from there, so who sat down shortly before the old lead went is not lost.
   if (lead && !mem.wasLead) mem.leadFrom = mem.pair && mem.pair.known && mem.holderSeenAt ? Math.min(now, mem.holderSeenAt) : now;
   mem.wasLead = lead;
+  // Stage on, another bot was up until now: that one greeted, whoever led, so the window is counted from its last sight.
+  const otherUp = !!(policy.stage && state.stage && state.stage.other_on);
+  if (!mayGreet && otherUp) mem.greeterSeenAt = now;
+  // Each bot greets who sat down on its watch: a co-admin whose lead came up beside it still greets the people who were
+  // there before that, and steps down after them (planStage waits for mem.finishing).
+  if (mayGreet || !otherUp || !state.stage.me_on) mem.watchEnded = 0; else if (mem.greeting && !mem.watchEnded) mem.watchEnded = now;
   if (mayGreet && !mem.greeting) {
-    const from = mem.leadFrom || now; mem.leadFrom = 0;
-    mem.queue = mem.queue.filter((q) => from - q.at < GREET_SETTLE_MS + GREET_EVERY_MS);
+    const from = mem.greeterSeenAt || mem.leadFrom || now;
+    // The other one is still up: it finishes its own people. It is gone: who it may not have reached is greeted here.
+    mem.queue = mem.queue.filter((q) => (otherUp ? q.at >= from : from - q.at < GREET_SETTLE_MS + GREET_EVERY_MS));
   }
-  mem.greeting = mayGreet;
-  if (!mayGreet) return;
+  const mine = mem.watchEnded ? (q) => q.at < mem.watchEnded : () => true;
+  mem.finishing = !mayGreet && !!mem.watchEnded && !!policy.greet && mem.queue.some(mine);
+  mem.greeting = mayGreet || mem.finishing;
+  if (!mem.greeting) return;
+  if (mayGreet) { mem.leadFrom = 0; mem.greeterSeenAt = 0; }
   // One greeting per PERSON: a rejoin or an embed reload is a new seat id with the same name, and is not greeted again.
   if (!mem.greeted) mem.greeted = new Map();
   mem.queue = mem.queue.filter((q) => { const t = mem.greeted.get(nameKey(q.name)); return t === undefined || now - t >= GREETED_TTL_MS; });
-  const due = mem.queue.filter((q) => now - q.at >= GREET_SETTLE_MS);
+  const due = mem.queue.filter((q) => mine(q) && now - q.at >= GREET_SETTLE_MS);
   if (policy.greet && due.length && now - mem.lastGreet >= GREET_EVERY_MS) {
     mem.lastGreet = now;
-    mem.queue = mem.queue.filter((q) => now - q.at < GREET_SETTLE_MS);
+    mem.queue = mem.queue.filter((q) => !due.includes(q));
     out.greet = due.map((q) => q.name);
     for (const q of due) mem.greeted.set(nameKey(q.name), now);
   }
@@ -481,8 +491,8 @@ export class RoomGuard {
         let snap = null;
         try { snap = await this.ctx.bot.room(m.session_id, 'stage.get', {}); }
         catch (e) { this.note('guard.stage_failed', { text: String((e && e.message) || e).slice(0, 200) }); }
-        if (snap) { stageNow = stageView(st, snap, this.botName()); this.mem.names = stageNow.people.map((q) => q.name); this.mem.stageIds = stageNow.on_stage.filter((q) => !q.bot).map((q) => q.id); st.stage = { me_on: stageNow.me_on }; }
-        else st.stage = { me_on: false };
+        if (snap) { stageNow = stageView(st, snap, this.botName()); this.mem.names = stageNow.people.map((q) => q.name); this.mem.stageIds = stageNow.on_stage.filter((q) => !q.bot).map((q) => q.id); st.stage = { me_on: stageNow.me_on, other_on: stageNow.other_on }; }
+        else st.stage = { me_on: false, other_on: false };
       }
       // A new live release on the site: reload now if it is this seat's turn (siteTurn), else keep the room meanwhile.
       const site = this.ctx.site;

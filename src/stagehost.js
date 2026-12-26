@@ -4,8 +4,15 @@
 //
 // Welcome hosts are bots. A person on the Stage is a bot when they are this seat
 // or an admin (a sibling that holds the room's key). A human is anyone else.
-// The Stage has several spots (the page's stage cap). A bot takes a free spot
-// when no bot is up there, and never moves a human off.
+// The Stage has several spots (the page's stage cap). No bot ever moves a human off.
+//
+// ONE RULE, whatever moved the bots (a deploy, a restart, a crash): the Stage is the LEAD's.
+//   - The lead takes a free spot, also beside a sibling that is up. A co-admin takes one only when no bot is up.
+//   - A co-admin that is up with another bot beside it steps down, once it has greeted who sat down before
+//     that and is done with the person it brought up.
+//   - Each step waits until its reason has held for stage_takeover_s without a break, so nobody moves for a lead that
+//     is only passing, and the new bot is up before the old one goes.
+// So a lead that cannot come on (every spot taken, or the page refuses) leaves the co-admin up, and it greets (greets()).
 
 export const STAGE_GREETING = "Hi {names}, welcome to GifOS! I'm {bot}, a bot. To ask me anything, ask in chat, or raise your hand to talk. Tip: to hear only the Stage, turn down My row and The stadium in Settings > Sound mix.";
 
@@ -14,6 +21,12 @@ export const STAGE_DONE_WORDS = ['thanks', 'thank you', 'bye', 'goodbye', "that'
 
 // A grant that never becomes a step-up is dropped. The page only steps up while the hand is still raised.
 export const PROMOTE_ARRIVE_MS = 20000;
+
+// Who welcomes people when the Stage is used: the lead while it is up, else the bot that is up alone. One at a time.
+// at: { me_on, other_on } (guard.state's stage, from stageView).
+export function greets(lead, at) {
+  return !!(at && at.me_on && (lead || !at.other_on));
+}
 
 export function defaultTakeoverS(rank) {
   return 6 + 6 * Math.max(0, Math.trunc(Number(rank) || 0));
@@ -83,6 +96,7 @@ export function stageView(state, stage, botName) {
     ok: seats > 0,
     me,
     me_on: !!(sg.bot_on_stage || on.some((s) => s && (s.bot || idsMatch(s.id, me)))),
+    other_on: on.some((s) => s && !s.bot && !idsMatch(s.id, me) && isBot(s)),
     am_admin: !!(st.host || (st.capture && st.capture.mine)),
     botName: botName || '',
     seats,
@@ -168,8 +182,8 @@ function doneWhy(promoted, view, now, policy) {
   return '';
 }
 
-// view: stageView(). mem: the guard memory (stageEmptySince, stageFullNoted, promoted, onStage, served).
-// Returns { actions: [{ op:'stage.set', on:true } | { op:'stage.grant', person_id, on }], note, log, thanks }.
+// view: stageView(). mem: the guard memory (role, stageMoveSince, stageFullNoted, promoted, onStage, served).
+// Returns { actions: [{ op:'stage.set', on } | { op:'stage.grant', person_id, on }], note, log, thanks }.
 export function planStage(view, mem, now, policy) {
   const out = { actions: [], note: '', log: null, thanks: null };
   if (!policy || policy.stage !== true || !view || !view.ok || !mem) return out;
@@ -177,26 +191,30 @@ export function planStage(view, mem, now, policy) {
   const people = view.people || [];
   const meOn = !!view.me_on;
   mem.onStage = meOn;
-  const botThere = meOn || on.some((s) => s && s.bot === true);
+  const lead = mem.role === 'lead';
+  const otherOn = on.some((s) => s && s.bot === true && !idsMatch(s.id, view.me));
   const free = on.length < view.seats;
+  // Why this bot should change its place now ('' : it should not), and the wait that reason has to last.
+  const up = !meOn && (lead || !otherOn), down = meOn && !lead && otherOn && !mem.promoted && !mem.finishing;
+  const move = up && free ? 'up' : down ? 'down' : '';
+  if (mem.stageMove !== move) { mem.stageMove = move; mem.stageMoveSince = now; }
+  const waitMs = (Number.isFinite(policy.stage_takeover_s) ? policy.stage_takeover_s : defaultTakeoverS(policy.rank)) * 1000;
+  const ripe = !!move && now - mem.stageMoveSince >= waitMs;
 
-  if (botThere) {
-    mem.stageEmptySince = null;
-    mem.stageFullNoted = false;
-    out.note = meOn ? 'on stage' : 'a bot holds the stage';
-  } else if (free) {
-    mem.stageFullNoted = false;
-    if (mem.stageEmptySince == null) mem.stageEmptySince = now;
-    const waitMs = (Number.isFinite(policy.stage_takeover_s) ? policy.stage_takeover_s : defaultTakeoverS(policy.rank)) * 1000;
-    if (now - mem.stageEmptySince >= waitMs) {
-      out.actions.push({ op: 'stage.set', on: true });
-      out.note = 'taking a free stage spot';
-    } else out.note = 'waiting to take the stage';
+  if (up && !free) {
+    // Every spot is taken. Say so once for this stretch, and try again when one frees.
+    out.note = otherOn ? 'stage full, a bot holds the stage' : 'stage full of humans';
+    if (!mem.stageFullNoted) { mem.stageFullNoted = true; out.log = out.note; }
   } else {
-    // Every spot is a human. Say so once for this stretch, and try again when one frees.
-    mem.stageEmptySince = null;
-    out.note = 'stage full of humans';
-    if (!mem.stageFullNoted) { mem.stageFullNoted = true; out.log = 'stage full of humans'; }
+    mem.stageFullNoted = false;
+    if (move === 'up') {
+      out.note = !ripe ? 'waiting to take the stage' : otherOn ? 'the lead takes the stage beside its sibling' : 'taking a free stage spot';
+      if (ripe) out.actions.push({ op: 'stage.set', on: true });
+    } else if (ripe) {
+      out.actions.push({ op: 'stage.set', on: false });
+      out.note = 'the lead is on stage: stepping down';
+      return out;
+    } else out.note = meOn ? 'on stage' : 'a bot holds the stage';
   }
 
   // Only the bot that is up promotes, and only once it can grant (it holds the room).
@@ -219,6 +237,8 @@ export function planStage(view, mem, now, policy) {
     }
   }
   if (mem.promoted) return out;
+  // The next hand is called by the bot that keeps the Stage.
+  if (!lead && otherOn) return out;
   if (on.length >= view.seats) return out;
   const next = queueHands(people, { me: view.me, on, served: mem.served })[0];
   if (!next) return out;

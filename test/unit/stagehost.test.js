@@ -149,10 +149,10 @@ test('the greeting is only from the staged bot, by first name, and names the sou
   plan(at([{ id: 'x', name: 'Old' }], false), p, off, 1000);
   plan(at([{ id: 'x', name: 'Old' }, { id: 'a', name: 'Ana' }], false), p, off, 2000);
   assert.equal(plan(at([{ id: 'x', name: 'Old' }, { id: 'a', name: 'Ana' }], false), p, off, 30000).greet, null);
-  // A co-admin on the stage does NOT greet (the lead does: one greeter, never two bots welcoming the same person).
+  // A co-admin beside the lead on the Stage does NOT greet (one greeter, never two bots welcoming the same person).
   const co = Object.assign(newMemory(), { credLoaded: true });
   const sib = [{ id: 'mia', name: 'Mia', admin: true }];
-  const pass = (people, me_on) => held(people, { subscription: { held: true }, stage: { me_on } });
+  const pass = (people, me_on) => held(people, { subscription: { held: true }, stage: { me_on, other_on: true } });
   plan(pass(sib, true), pol({ stage: true, rank: 1 }), co, 1000);
   plan(pass(sib.concat([{ id: 'a', name: 'Ana' }]), true), pol({ stage: true, rank: 1 }), co, 2000);
   r = plan(pass(sib.concat([{ id: 'a', name: 'Ana' }]), true), pol({ stage: true, rank: 1 }), co, 12000);
@@ -462,4 +462,120 @@ test('first-line grace: a promoted person gets stage_first_s from the step-up to
   planStage(up, q, 5000, p);
   d = planStage(up, q, 5000 + 120000, p);
   assert.equal(d.note, 'idle', 'silent for the whole grace: back to the row');
+});
+
+// Two siblings in one room, each with its own memory, ticking as the guard does (3 s, half a tick apart). `hold` is the
+// seat that holds the meeting's right, so it leads. A seat reads the room, plans, and its stage.set lands at once.
+function pairRoom({ seats = 5, humans = [], refuse = null } = {}) {
+  const w = { now: 0, hold: null, people: [], up: humans.map((h) => h.id), greeted: [], moves: [], bots: {} };
+  w.join = (id, rank) => { w.bots[id] = { id, rank, p: pol({ stage: true, rank }), m: Object.assign(newMemory(), { credLoaded: true, role: 'waiting' }) }; };
+  w.leave = (id) => { delete w.bots[id]; w.up = w.up.filter((x) => x !== id); if (w.hold === id) w.hold = null; };
+  const tick = (b) => {
+    const bots = Object.values(w.bots).map((x) => ({ id: x.id, name: x.id, admin: true, holds: w.hold === x.id, hold_since: 1 }));
+    const all = bots.concat(humans, w.people);
+    const st = held(all, { me: b.id, subscription: { held: w.hold === b.id }, holds_known: true, hold: { since: 1 }, retake: true });
+    const v = stageView(st, { seats, bot_on_stage: w.up.includes(b.id), on_stage: w.up.map((id) => ({ id, name: id, bot: id === b.id })) }, b.id);
+    st.stage = { me_on: v.me_on, other_on: v.other_on };
+    const r = plan(st, b.p, b.m, w.now);
+    for (const a of r.actions) if (a.op === 'guard.retake' && !w.hold) w.hold = b.id;
+    for (const n of r.greet || []) w.greeted.push({ by: b.id, name: n, at: w.now });
+    for (const a of planStage(v, b.m, w.now, b.p).actions) {
+      if (a.op !== 'stage.set' || (a.on && (w.up.length >= seats || refuse === b.id))) continue;
+      w.moves.push(b.id + (a.on ? ' up' : ' down'));
+      w.up = w.up.filter((x) => x !== b.id).concat(a.on ? [b.id] : []);
+    }
+  };
+  w.run = (s) => {
+    for (const end = w.now + s * 1000; w.now < end; w.now += 1500) {
+      const b = Object.values(w.bots).sort((x, y) => x.rank - y.rank)[(w.now / 1500) % 2];
+      if (b) tick(b);
+    }
+  };
+  w.guest = (name) => w.people.push({ id: 'g-' + name, name, admin: false });
+  w.by = (name) => w.greeted.filter((g) => g.name === name).map((g) => g.by);
+  return w;
+}
+
+for (const [first, second] of [['Leo', 'Mia'], ['Mia', 'Leo']]) {
+  const rank = { Mia: 0, Leo: 1 };
+  test('both bots move at once, ' + first + ' takes the Stage and ' + second + ' then leads: the lead comes on, the other steps down, everybody is greeted', () => {
+    const w = pairRoom();
+    w.join(first, rank[first]); w.run(15);
+    assert.deepEqual(w.up, [first]);
+    w.join(second, rank[second]); w.guest('Ann'); w.hold = second; w.run(60);
+    assert.deepEqual(w.up, [second]);
+    assert.deepEqual(w.moves, [first + ' up', second + ' up', first + ' down'], 'one is always up, and nobody moves twice');
+    w.guest('Ben'); w.run(30);
+    assert.deepEqual(w.by('Ann'), [first], 'who sat down on its watch is greeted by the one that was up, once');
+    assert.deepEqual(w.by('Ben'), [second]);
+  });
+
+  test('the lead ' + second + ' dies while the co-admin ' + first + ' is on the Stage: ' + first + ' greets all along', () => {
+    const w = pairRoom({ refuse: second });
+    w.join(first, rank[first]); w.run(15);
+    w.join(second, rank[second]); w.hold = second; w.run(30);
+    w.guest('Ann'); w.run(30);
+    assert.deepEqual(w.up, [first], 'a lead that cannot come on leaves the co-admin up');
+    assert.deepEqual(w.by('Ann'), [first]);
+    w.guest('Ben'); w.leave(second); w.run(90);
+    assert.equal(w.hold, first);
+    w.guest('Cat'); w.run(30);
+    assert.deepEqual([w.by('Ann'), w.by('Ben'), w.by('Cat')], [[first], [first], [first]]);
+    assert.deepEqual(w.moves, [first + ' up']);
+  });
+}
+
+test('a Stage full of people: the lead cannot come on, the co-admin up there greets; a spot frees and they change over', () => {
+  const w = pairRoom({ seats: 2, humans: [person('sam', 'Sam')] });
+  w.join('Leo', 1); w.run(15); w.join('Mia', 0); w.hold = 'Mia'; w.run(30);
+  w.guest('Ann'); w.run(30);
+  assert.deepEqual(w.by('Ann'), ['Leo']);
+  assert.deepEqual(w.up, ['sam', 'Leo'], 'Sam is never moved');
+  w.up = ['Leo']; w.run(60);
+  assert.deepEqual(w.up, ['Mia']);
+});
+
+test('a lead that is only passing moves nobody', () => {
+  const w = pairRoom();
+  w.join('Leo', 1); w.run(15); w.join('Mia', 0);
+  for (let i = 0; i < 5; i++) { w.hold = 'Mia'; w.run(3); w.hold = 'Leo'; w.run(12); }
+  assert.deepEqual(w.moves, ['Leo up']);
+});
+
+test('a co-admin finishes with the person it brought up before it steps down, and calls no further hand', () => {
+  const p = pol({ stage: true, rank: 1 }), m = Object.assign(newMemory(), { role: 'coadmin' });
+  const ana = person('ana', 'Ana', 5);
+  planStage(view({ me_on: true, on_stage: [bot('me', 'Leo')], people: [ana] }), m, 0, p);
+  assert.equal(m.promoted.id, 'ana');
+  const both = [bot('me', 'Leo'), bot('mia', 'Mia'), human('ana', 'Ana')];
+  assert.deepEqual(planStage(view({ me_on: true, on_stage: both, people: [person('ana', 'Ana', null)] }), m, 20000, p).actions, []);
+  m.promoted.saidDone = true;
+  const after = view({ me_on: true, on_stage: both.slice(0, 2), people: [person('ana', 'Ana', null), person('ben', 'Ben', 9)] });
+  assert.deepEqual(planStage(after, m, 23000, p).actions, [{ op: 'stage.grant', person_id: 'ana', on: false }]);
+  assert.deepEqual(planStage(after, m, 26000, p).actions, []);
+  assert.deepEqual(planStage(after, m, 38000, p).actions, [{ op: 'stage.set', on: false }]);
+});
+
+test('a change-over greets every arrival once, whenever they sat down', () => {
+  const by = {};
+  for (let at = 0; at <= 60; at += 1.5) {
+    const w = pairRoom();
+    w.join('Leo', 1); w.run(15); w.join('Mia', 0); w.hold = 'Mia';
+    w.run(at); w.guest('Ann'); w.run(75);
+    const n = w.by('Ann').length;
+    assert.ok(n >= 1, 'nobody greeted Ann, who sat down ' + at + ' s after the lead came');
+    by[n] = (by[n] || 0) + 1;
+    assert.deepEqual(w.up, ['Mia']);
+  }
+  assert.ok(!by[3] && (by[2] || 0) <= 2, 'twice only in the tick the lead comes on: ' + JSON.stringify(by));
+});
+
+test('the lead goes while its co-admin is still stepping down: the co-admin goes on and nobody is lost', () => {
+  for (let at = 0; at <= 45; at += 1.5) {
+    const w = pairRoom();
+    w.join('Leo', 1); w.run(15); w.join('Mia', 0); w.hold = 'Mia'; w.run(at);
+    w.guest('Ann'); w.run(4.5); w.leave('Mia'); w.run(120);
+    assert.deepEqual(w.up, ['Leo']);
+    assert.ok(w.by('Ann').length >= 1, 'lost at ' + at);
+  }
 });
